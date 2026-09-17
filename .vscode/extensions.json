@@ -1,0 +1,8 @@
+{
+  "recommendations": [
+    "ms-dotnettools.csdevkit",
+    "ms-mssql.mssql",
+    "github.vscode-pull-request-github"
+  ]
+}
+
