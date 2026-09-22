@@ -1,0 +1,118 @@
+@page "/observation"
+
+<PageTitle>Observation Tracking</PageTitle>
+
+<h1>Observations</h1>
+
+<RadzenButton Text="Add Observation" Icon="add" Click="@AddRow" class="mb-2" />
+
+<RadzenDataGrid @ref="grid" Data="@observations" TItem="ObservationRecord"
+                EditMode="DataGridEditMode.Single"
+                RowUpdate="@OnUpdateRow" RowCreate="@OnCreateRow">
+    <Columns>
+        <RadzenDataGridColumn TItem="ObservationRecord" Property="TutorName" Title="Tutor Name">
+            <EditTemplate Context="obs">
+                <RadzenTextBox @bind-Value="obs.TutorName" style="width:100%" />
+            </EditTemplate>
+        </RadzenDataGridColumn>
+
+        <RadzenDataGridColumn TItem="ObservationRecord" Property="User" Title="User">
+            <EditTemplate Context="obs">
+                <RadzenTextBox @bind-Value="obs.User" style="width:100%" />
+            </EditTemplate>
+        </RadzenDataGridColumn>
+
+        <RadzenDataGridColumn TItem="ObservationRecord" Property="Status" Title="Status">
+            <EditTemplate Context="obs">
+                <RadzenTextBox @bind-Value="obs.Status" style="width:100%" />
+            </EditTemplate>
+        </RadzenDataGridColumn>
+
+        <RadzenDataGridColumn TItem="ObservationRecord" Property="Observation1" Title="Observation 1">
+            <EditTemplate Context="obs">
+                <RadzenDatePicker @bind-Value="obs.Observation1" />
+            </EditTemplate>
+        </RadzenDataGridColumn>
+
+          <RadzenDataGridColumn TItem="ObservationRecord" Property="Observation2" Title="Observation 2 ">
+            <EditTemplate Context="obs">
+                <RadzenDatePicker @bind-Value="obs.Observation2" />
+            </EditTemplate>
+        </RadzenDataGridColumn>
+
+
+       
+
+        <RadzenDataGridColumn TItem="ObservationRecord" Sortable="false" Filterable="false" Width="140px">
+            <Template Context="obs">
+                <RadzenButton Icon="edit" Size="ButtonSize.Small" Click="@(args => EditRow(obs))" />
+                <RadzenButton Icon="delete" Size="ButtonSize.Small" ButtonStyle="ButtonStyle.Danger" Click="@(args => DeleteRow(obs))" />
+            </Template>
+            <EditTemplate Context="obs">
+                <RadzenButton Icon="check" Size="ButtonSize.Small" Click="@(args => SaveRow(obs))" />
+                <RadzenButton Icon="close" Size="ButtonSize.Small" Click="@(args => CancelEdit(obs))" />
+            </EditTemplate>
+        </RadzenDataGridColumn>
+    </Columns>
+</RadzenDataGrid>
+
+@code {
+    private RadzenDataGrid<ObservationRecord> grid = default!;
+    private List<ObservationRecord> observations = new()
+{
+    new ObservationRecord
+    {
+        TutorName = "Adamou, Zara",
+        User = "zara@kent.edu",
+        Status = "New",
+        Observation1 = new DateTime(2026, 8, 31),
+        Observation2 = null
+    },
+    new ObservationRecord
+    {
+        TutorName = "Ames, Jade",
+        User = "james8@kent.edu",
+        Status = "New",
+        Observation1 = null,
+        Observation2 = null
+    }
+};
+    private async Task AddRow()
+    {
+        var newObs = new ObservationRecord();
+        observations.Insert(0, newObs);
+        await grid.EditRow(newObs);
+    }
+
+    private async Task EditRow(ObservationRecord obs) => await grid.EditRow(obs);
+
+    private async Task SaveRow(ObservationRecord obs) => await grid.UpdateRow(obs);
+
+    private void CancelEdit(ObservationRecord obs) => grid.CancelEditRow(obs);
+
+    private void DeleteRow(ObservationRecord obs)
+    {
+        observations.Remove(obs);
+        // TODO: call backend API to delete
+    }
+
+    private void OnUpdateRow(ObservationRecord obs)
+    {
+        // Row edit committed. TODO: call backend API to save changes.
+    }
+
+    private void OnCreateRow(ObservationRecord obs)
+    {
+        // New row committed. TODO: call backend API to insert.
+    }
+
+    public class ObservationRecord
+    {
+        public string TutorName { get; set; } = "";
+        public string User { get; set; } = "";
+        public string Status { get; set; } = "";
+        public DateTime? Observation1 { get; set; }
+        public DateTime? Observation2 { get; set; }
+        
+    }
+}
