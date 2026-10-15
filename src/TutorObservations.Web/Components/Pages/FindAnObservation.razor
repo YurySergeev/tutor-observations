@@ -1,0 +1,124 @@
+@page "/observationScheduling"
+
+<PageTitle>Observation Scheduling</PageTitle>
+
+<h1>Observation Scheduling</h1>
+
+<RadzenDropDown 
+    @bind-Value="selectedFilter"
+    Data="@filterOptions"
+    Placeholder="Filter Tutors"
+    AllowClear="true" 
+    Style="width:250px" />
+
+<RadzenButton 
+    Text="Filter" 
+    Icon="filter_alt" 
+    Click="@Filter" 
+    class="mb-2" />
+
+<RadzenDataGrid @ref="grid" Data="@filteredTutors" TItem="AllTutors">
+    <Columns>
+        <RadzenDataGridColumn TItem="AllTutors" Property="TutorName" Title="Tutor Name" />
+
+        <RadzenDataGridColumn TItem="AllTutors" Property="User" Title="User" />
+
+        <RadzenDataGridColumn TItem="AllTutors" Property="Status" Title="Status" />
+
+        <RadzenDataGridColumn TItem="AllTutors" Property="Observation1" Title="Observation 1" />
+
+        <RadzenDataGridColumn TItem="AllTutors" Property="Observation2" Title="Observation 2" />
+    </Columns>
+</RadzenDataGrid>
+
+@code {
+    private RadzenDataGrid<AllTutors> grid = default!;
+    private string? selectedFilter;
+    private List<string> filterOptions = new()
+    {
+        "New Tutors - All", 
+        "Returning Tutors - All", 
+        "New Tutors - Observation 1 Needed", 
+        "Returning Tutors - Observation 1 Needed", 
+        "New Tutors - Observation 2 Needed", 
+        "Returning Tutors - Observation 2 Needed",
+        "Both Observations Completed"
+    };
+    private void Filter()
+    {
+        switch (selectedFilter)
+        {
+            case "New Tutors - All":
+                filteredTutors = tutors
+                    .Where(tutor => tutor.Status == "New")
+                    .ToList();
+                break;
+            case "Returning Tutors - All":
+                filteredTutors = tutors
+                    .Where(tutor => tutor.Status == null)
+                    .ToList();
+                break;
+            case "New Tutors - Observation 1 Needed":
+                filteredTutors = tutors
+                    .Where(tutor => tutor.Status == "New" && 
+                                            tutor.Observation1 == null)
+                    .ToList();
+                break;
+            case "Returning Tutors - Observation 1 Needed":
+                filteredTutors = tutors
+                    .Where(tutor => tutor.Status == null && 
+                                            tutor.Observation1 == null)
+                    .ToList();
+                break;
+            case "New Tutors - Observation 2 Needed":
+                filteredTutors = tutors
+                    .Where(tutor => tutor.Status == "New" &&
+                                            tutor.Observation1 != null &&
+                                            tutor.Observation1 <= DateTime.Today.AddDays(-14) &&
+                                            tutor.Observation2 == null)
+                    .ToList();
+                break;
+            case "Returning Tutors - Observation 2 Needed":
+                filteredTutors = tutors
+                    .Where(tutor => tutor.Status == null &&
+                                            tutor.Observation1 != null &&
+                                            tutor.Observation1 <= DateTime.Today.AddDays(-14) &&
+                                            tutor.Observation2 == null)
+                    .ToList();
+                break;
+            case "Both Observations Completed":
+                filteredTutors = tutors
+                    .Where(tutor => tutor.Observation1 != null && 
+                                            tutor.Observation2 != null)
+                    .ToList();
+                break;
+            default:
+                filteredTutors = tutors.ToList();
+                break;
+        }
+    }
+    private List<AllTutors> filteredTutors = new();
+    
+    private List<AllTutors> tutors = new()
+    { // for db: private list<AllTutors> tutors = new();
+        new AllTutors
+        {
+            TutorName = "Adamou, Zara",
+            User = "zara@kent.edu",
+            Status = "New",
+            Observation1 = new DateTime(2026, 8, 31),
+            Observation2 = null
+        }
+    };
+
+    
+
+    public class AllTutors
+    {
+        public string TutorName { get; set; } = "";
+        public string User { get; set; } = "";
+        public string? Status { get; set; }
+        public DateTime? Observation1 { get; set; }
+        public DateTime? Observation2 { get; set; }
+    }
+}
