@@ -46,6 +46,7 @@
 
 @code {
     public const string LoginCallbackAction = "LoginCallback";
+    private static readonly bool AllowSelfRegistration = false;
 
     private string? message;
     private ExternalLoginInfo? externalLoginInfo;
@@ -139,6 +140,14 @@
 
     private async Task OnValidSubmitAsync()
     {
+        // Invite-only app: an external sign-in may only link to an account an admin already created.
+        // Remove this guard only if self-registration is ever wanted.
+        if (!AllowSelfRegistration)
+        {
+            RedirectManager.RedirectToWithStatus("Account/Login", "No account exists for this sign-in. Ask a Graduate Assistant to create one.", HttpContext);
+            return;
+        }
+
         if (externalLoginInfo is null)
         {
             RedirectManager.RedirectToWithStatus("Account/Login", "Error loading external login information during confirmation.", HttpContext);

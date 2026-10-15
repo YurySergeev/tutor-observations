@@ -1,4 +1,5 @@
 @page "/observation"
+@rendermode InteractiveServer
 
 <PageTitle>Observation Tracking</PageTitle>
 
@@ -79,9 +80,8 @@
 };
     private async Task AddRow()
     {
-        var newObs = new ObservationRecord();
-        observations.Insert(0, newObs);
-        await grid.EditRow(newObs);
+        // InsertRow tells the grid about the new row; it is added to the list in OnCreateRow when saved.
+        await grid.InsertRow(new ObservationRecord());
     }
 
     private async Task EditRow(ObservationRecord obs) => await grid.EditRow(obs);
@@ -103,7 +103,8 @@
 
     private void OnCreateRow(ObservationRecord obs)
     {
-        // New row committed. TODO: call backend API to insert.
+        // New row committed. TODO: save to the database.
+        observations.Insert(0, obs);
     }
 
     public class ObservationRecord

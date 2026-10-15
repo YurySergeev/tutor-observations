@@ -1,0 +1,27 @@
+# Local development database (SQL Server 2022) for Windows, macOS and Linux.
+# Start:  docker compose up -d      Stop: docker compose down
+# Apple Silicon Macs: enable "Use Rosetta for x86_64/amd64 emulation" in Docker Desktop settings.
+services:
+  sql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    container_name: tutorobs-sql
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      # Local-only password. Never reuse it for a hosted database.
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-TutorObs_Dev_Passw0rd!}
+    ports:
+      # Bound to 127.0.0.1 so the database is NOT reachable from other machines on your network.
+      - "127.0.0.1:1433:1433"
+    volumes:
+      - sqldata:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" -b -o /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+volumes:
+  sqldata:

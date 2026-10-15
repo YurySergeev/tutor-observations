@@ -1,0 +1,248 @@
+@page "/admin/users"
+@attribute [Authorize(Roles = Roles.Admins)]
+
+@using System.ComponentModel.DataAnnotations
+@using System.Text
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.AspNetCore.WebUtilities
+@using Microsoft.EntityFrameworkCore
+
+@inject UserManager<ApplicationUser> UserManager
+@inject NavigationManager NavigationManager
+
+<PageTitle>Users</PageTitle>
+
+<h1>Users</h1>
+<p class="text-secondary">
+    Only people listed here can sign in. Add a user, then send them the one-time link so they can set their own password.
+</p>
+
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="alert alert-danger" role="alert">@errorMessage</div>
+}
+@if (!string.IsNullOrEmpty(statusMessage))
+{
+    <div class="alert alert-success" role="status">@statusMessage</div>
+}
+@if (passwordLink is not null)
+{
+    <div class="alert alert-info">
+        <p class="mb-2">Send this link to <strong>@passwordLinkFor</strong>. They open it, enter their email and choose a password. It works once and expires in 24 hours.</p>
+        <input class="form-control" readonly value="@passwordLink" aria-label="Password link" onclick="this.select()" />
+    </div>
+}
+
+<h2 class="h4 mt-4">Add a user</h2>
+<EditForm Model="NewUser" FormName="add-user" OnValidSubmit="AddUserAsync" method="post" class="row g-2 align-items-end mb-4">
+    <DataAnnotationsValidator />
+    <div class="col-md-3">
+        <label for="NewUser.DisplayName" class="form-label">Name</label>
+        <InputText id="NewUser.DisplayName" @bind-Value="NewUser.DisplayName" class="form-control" />
+        <ValidationMessage For="() => NewUser.DisplayName" class="text-danger" />
+    </div>
+    <div class="col-md-4">
+        <label for="NewUser.Email" class="form-label">Kent email</label>
+        <InputText id="NewUser.Email" @bind-Value="NewUser.Email" class="form-control" autocomplete="off" />
+        <ValidationMessage For="() => NewUser.Email" class="text-danger" />
+    </div>
+    <div class="col-md-3">
+        <label for="NewUser.Role" class="form-label">Role</label>
+        <InputSelect id="NewUser.Role" @bind-Value="NewUser.Role" class="form-select">
+            @foreach (var role in Roles.All)
+            {
+                <option value="@role">@Roles.DisplayName(role)</option>
+            }
+        </InputSelect>
+    </div>
+    <div class="col-md-2">
+        <button type="submit" class="btn btn-primary w-100">Add user</button>
+    </div>
+</EditForm>
+
+<h2 class="h4">All users</h2>
+<form method="post" @formname="user-actions" @onsubmit="HandleRowActionAsync">
+    <AntiforgeryToken />
+    <table class="table table-sm align-middle">
+        <thead>
+            <tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr>
+        </thead>
+        <tbody>
+            @foreach (var row in rows)
+            {
+                <tr>
+                    <td>@row.DisplayName</td>
+                    <td>@row.Email</td>
+                    <td>@string.Join(", ", row.RoleNames.Select(Roles.DisplayName))</td>
+                    <td>
+                        @if (row.Disabled)
+                        {
+                            <span class="badge text-bg-secondary">Disabled</span>
+                        }
+                        else if (!row.HasPassword)
+                        {
+                            <span class="badge text-bg-warning">Invited</span>
+                        }
+                        else
+                        {
+                            <span class="badge text-bg-success">Active</span>
+                        }
+                    </td>
+                    <td class="text-end">
+                        <button type="submit" name="RowAction.Command" value="@($"link:{row.Id}")" class="btn btn-sm btn-outline-primary">New password link</button>
+                        @if (row.Id != currentUserId)
+                        {
+                            if (row.Disabled)
+                            {
+                                <button type="submit" name="RowAction.Command" value="@($"enable:{row.Id}")" class="btn btn-sm btn-outline-success ms-1">Enable</button>
+                            }
+                            else
+                            {
+                                <button type="submit" name="RowAction.Command" value="@($"disable:{row.Id}")" class="btn btn-sm btn-outline-danger ms-1">Disable</button>
+                            }
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</form>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm(FormName = "add-user")]
+    private NewUserModel NewUser { get; set; } = default!;
+
+    [SupplyParameterFromForm(FormName = "user-actions")]
+    private RowActionModel RowAction { get; set; } = default!;
+
+    private List<UserRow> rows = [];
+    private string? currentUserId;
+    private string? statusMessage;
+    private string? errorMessage;
+    private string? passwordLink;
+    private string? passwordLinkFor;
+
+    protected override async Task OnInitializedAsync()
+    {
+        NewUser ??= new();
+        RowAction ??= new();
+        currentUserId = UserManager.GetUserId(HttpContext.User);
+        await LoadUsersAsync();
+    }
+
+    private async Task AddUserAsync()
+    {
+        var email = NewUser.Email.Trim();
+        if (!Roles.All.Contains(NewUser.Role))
+        {
+            errorMessage = "Choose a valid role.";
+            return;
+        }
+
+        var user = new ApplicationUser
+        {
+            UserName = email,
+            Email = email,
+            EmailConfirmed = true,
+            DisplayName = NewUser.DisplayName.Trim(),
+        };
+
+        // No password yet: the user sets it with the one-time link.
+        var created = await UserManager.CreateAsync(user);
+        if (!created.Succeeded)
+        {
+            errorMessage = string.Join(" ", created.Errors.Select(e => e.Description));
+            return;
+        }
+
+        await UserManager.AddToRoleAsync(user, NewUser.Role);
+        await CreatePasswordLinkAsync(user);
+        statusMessage = $"Added {user.DisplayName} as {Roles.DisplayName(NewUser.Role)}.";
+        NewUser = new();
+        await LoadUsersAsync();
+    }
+
+    private async Task HandleRowActionAsync()
+    {
+        var parts = (RowAction.Command ?? "").Split(':', 2);
+        if (parts.Length != 2 || await UserManager.FindByIdAsync(parts[1]) is not { } user)
+        {
+            errorMessage = "User not found.";
+            return;
+        }
+
+        switch (parts[0])
+        {
+            case "link":
+                await CreatePasswordLinkAsync(user);
+                break;
+
+            case "disable" when user.Id != currentUserId:
+                await UserManager.SetLockoutEnabledAsync(user, true);
+                await UserManager.SetLockoutEndDateAsync(user, DateTimeOffset.MaxValue);
+                await UserManager.UpdateSecurityStampAsync(user); // signs them out everywhere
+                statusMessage = $"Disabled {user.Email}.";
+                break;
+
+            case "enable":
+                await UserManager.SetLockoutEndDateAsync(user, null);
+                await UserManager.ResetAccessFailedCountAsync(user);
+                statusMessage = $"Enabled {user.Email}.";
+                break;
+
+            default:
+                errorMessage = "Unknown action.";
+                break;
+        }
+
+        await LoadUsersAsync();
+    }
+
+    private async Task CreatePasswordLinkAsync(ApplicationUser user)
+    {
+        var code = await UserManager.GeneratePasswordResetTokenAsync(user);
+        code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code));
+        passwordLink = NavigationManager.GetUriWithQueryParameters(
+            NavigationManager.ToAbsoluteUri("Account/ResetPassword").AbsoluteUri,
+            new Dictionary<string, object?> { ["code"] = code });
+        passwordLinkFor = user.Email;
+    }
+
+    private async Task LoadUsersAsync()
+    {
+        var users = await UserManager.Users.OrderBy(u => u.DisplayName).ThenBy(u => u.Email).ToListAsync();
+        var result = new List<UserRow>(users.Count);
+        foreach (var u in users)
+        {
+            result.Add(new UserRow(
+                u.Id,
+                string.IsNullOrEmpty(u.DisplayName) ? u.Email ?? "" : u.DisplayName,
+                u.Email ?? "",
+                await UserManager.GetRolesAsync(u),
+                u.LockoutEnd is { } end && end > DateTimeOffset.UtcNow.AddYears(50),
+                u.PasswordHash is not null));
+        }
+        rows = result;
+    }
+
+    private sealed record UserRow(string Id, string DisplayName, string Email, IList<string> RoleNames, bool Disabled, bool HasPassword);
+
+    private sealed class NewUserModel
+    {
+        [Required, MaxLength(100)]
+        public string DisplayName { get; set; } = "";
+
+        [Required, EmailAddress]
+        public string Email { get; set; } = "";
+
+        public string Role { get; set; } = Roles.ProgramAssistant;
+    }
+
+    private sealed class RowActionModel
+    {
+        public string? Command { get; set; }
+    }
+}
