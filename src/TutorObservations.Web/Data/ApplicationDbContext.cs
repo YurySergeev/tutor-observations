@@ -11,4 +11,10 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     // Add the app's tables here (Tutor, Observation, ObservationForm, Location, Semester).
+    public DbSet<Tutor> Tutors => Set<Tutor>();
+    public DbSet<Observation> Observations => Set<Observation>();
+    public DbSet<ObservationForm> ObservationForms
+        => Set<ObservationForm>();
+    public DbSet<Location> Locations => Set<Location>();
+    public DbSet<Semester> Semesters => Set<Semester>();
 }
