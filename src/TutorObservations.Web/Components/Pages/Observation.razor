@@ -1,7 +1,18 @@
 @page "/observation"
 @rendermode InteractiveServer
+@using Microsoft.EntityFrameworkCore
+@using TutorObservations.Web.Data
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
 
 <PageTitle>Observation Tracking</PageTitle>
+
+<style>
+    /* Let long text wrap instead of ending in "..." */
+    .obs-grid .rz-cell-data { white-space: normal; overflow: visible; text-overflow: clip; }
+    .obs-grid td { vertical-align: middle; }
+    /* A little more room in the row being edited */
+    .obs-grid .rz-datatable-edit td, .obs-grid .rz-data-row td { padding-top: 10px; padding-bottom: 10px; }
+</style>
 
 <h1>Observation Tracking</h1>
 
@@ -18,53 +29,64 @@
     <RadzenBadge Text="PA" Style="background:#e8cbe8;color:#000" />
 </div>
 
-<RadzenDataGrid @ref="grid" Data="@shown" TItem="TutorObservation"
+<div style="overflow-x:auto">
+<RadzenDataGrid @ref="grid" Data="@shown" TItem="TutorObservation" class="obs-grid"
+                Style="min-width:1450px"
                 EditMode="DataGridEditMode.Single"
-                AllowSorting="true" AllowFiltering="true"
+                AllowSorting="true" AllowFiltering="true" AllowColumnResize="true"
                 AllowPaging="true" PageSize="25"
-                RowRender="@RowRender" RowUpdate="@OnUpdateRow" RowCreate="@OnCreateRow">
+                CellRender="@CellRender" RowUpdate="@OnUpdateRow" RowCreate="@OnCreateRow">
     <Columns>
-        <RadzenDataGridColumn TItem="TutorObservation" Property="Number" Title="#" Width="70px" />
+        <RadzenDataGridColumn TItem="TutorObservation" Property="Number" Title="#" Width="60px" />
 
-        <RadzenDataGridColumn TItem="TutorObservation" Property="TutorName" Title="Last Name, First Name">
+        <RadzenDataGridColumn TItem="TutorObservation" Property="LastName" Title="Last Name" Width="170px">
+            <Template Context="obs">
+                <a href="@($"/observation/{obs.Id}")">@obs.LastName</a>
+            </Template>
             <EditTemplate Context="obs">
-                <RadzenTextBox @bind-Value="obs.TutorName" Style="width:100%" />
+                <RadzenTextBox @bind-Value="obs.LastName" Placeholder="Last name" Style="width:100%" />
             </EditTemplate>
         </RadzenDataGridColumn>
 
-        <RadzenDataGridColumn TItem="TutorObservation" Property="User" Title="USER">
+        <RadzenDataGridColumn TItem="TutorObservation" Property="FirstName" Title="First Name" Width="160px">
             <EditTemplate Context="obs">
-                <RadzenTextBox @bind-Value="obs.User" Style="width:100%" />
+                <RadzenTextBox @bind-Value="obs.FirstName" Placeholder="First name" Style="width:100%" />
+            </EditTemplate>
+        </RadzenDataGridColumn>
+
+        <RadzenDataGridColumn TItem="TutorObservation" Property="User" Title="USER" Width="190px">
+            <EditTemplate Context="obs">
+                <RadzenTextBox @bind-Value="obs.User" Placeholder="Username (e.g. jdoe1)" Style="width:100%" />
             </EditTemplate>
         </RadzenDataGridColumn>
 
         <RadzenDataGridColumn TItem="TutorObservation" Property="Status" Title="Status" Width="130px">
             <EditTemplate Context="obs">
-                <RadzenDropDown @bind-Value="obs.Status" Data="@statuses" AllowClear="true" Style="width:100%" />
+                <RadzenDropDown @bind-Value="obs.Status" Data="@statuses" AllowClear="true" Placeholder="Status" Style="width:100%" />
             </EditTemplate>
         </RadzenDataGridColumn>
 
         <RadzenDataGridColumn TItem="TutorObservation" Property="Observ1" Title="Observ 1"
-                              FormatString="{0:M/d/yy}" Width="150px">
+                              FormatString="{0:M/d/yy}" Width="160px">
             <EditTemplate Context="obs">
-                <RadzenDatePicker TValue="DateTime?" @bind-Value="obs.Observ1" DateFormat="M/d/yy" AllowClear="true" Style="width:100%" />
+                <RadzenDatePicker TValue="DateTime?" @bind-Value="obs.Observ1" DateFormat="M/d/yy" AllowClear="true" Placeholder="Date" Style="width:100%" />
             </EditTemplate>
         </RadzenDataGridColumn>
 
         <RadzenDataGridColumn TItem="TutorObservation" Property="Observ2" Title="Observ 2"
-                              FormatString="{0:M/d/yy}" Width="150px">
+                              FormatString="{0:M/d/yy}" Width="160px">
             <EditTemplate Context="obs">
-                <RadzenDatePicker TValue="DateTime?" @bind-Value="obs.Observ2" DateFormat="M/d/yy" AllowClear="true" Style="width:100%" />
+                <RadzenDatePicker TValue="DateTime?" @bind-Value="obs.Observ2" DateFormat="M/d/yy" AllowClear="true" Placeholder="Date" Style="width:100%" />
             </EditTemplate>
         </RadzenDataGridColumn>
 
-        <RadzenDataGridColumn TItem="TutorObservation" Property="StaffNotes" Title="Staff Notes">
+        <RadzenDataGridColumn TItem="TutorObservation" Property="StaffNotes" Title="Staff Notes" Width="260px">
             <EditTemplate Context="obs">
-                <RadzenTextArea @bind-Value="obs.StaffNotes" Style="width:100%" />
+                <RadzenTextArea @bind-Value="obs.StaffNotes" Placeholder="Notes" Rows="3" Style="width:100%" />
             </EditTemplate>
         </RadzenDataGridColumn>
 
-        <RadzenDataGridColumn TItem="TutorObservation" Property="ObsCount" Title="Observations" Width="160px">
+        <RadzenDataGridColumn TItem="TutorObservation" Property="ObsCount" Title="Observations" Width="170px">
             <Template Context="obs">
                 @if (obs.Status != "PA")
                 {
@@ -96,6 +118,7 @@
         </RadzenDataGridColumn>
     </Columns>
 </RadzenDataGrid>
+</div>
 
 @code {
     private RadzenDataGrid<TutorObservation> grid = default!;
@@ -104,19 +127,20 @@
     private readonly string[] views = { "All", "New tutors", "Needs observation", "Complete (2 obs.)", "PAs" };
     private string view = "All";
 
-    // FAKE DATA ONLY until the ASC approves hosting real records (see README).
-    // TODO(DB): replace this list with a query to the database.
-    private List<TutorObservation> rows = new()
-    {
-        new TutorObservation { Number = 1, TutorName = "Doe, Jane", User = "jdoe1", Status = "New" },
-        new TutorObservation { Number = 2, TutorName = "Smith, Alex", User = "asmith2", Observ1 = new DateTime(2026, 9, 1), StaffNotes = "Session was short (15-20 min)" },
-        new TutorObservation { Number = 3, TutorName = "Lee, Sam", User = "slee3", Observ1 = new DateTime(2026, 9, 2), Observ2 = new DateTime(2026, 9, 30) },
-        new TutorObservation { Number = 4, TutorName = "Rivera, Chris", User = "crivera4", Status = "PA" }
-    };
-
+    private List<TutorObservation> rows = new();
     private List<TutorObservation> shown = new();
 
-    protected override void OnInitialized() => ApplyView();
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadRows();
+        ApplyView();
+    }
+
+    private async Task LoadRows()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        rows = await db.TutorObservations.OrderBy(r => r.Number).ToListAsync();
+    }
 
     private void ApplyView()
     {
@@ -136,21 +160,36 @@
         await grid.Reload();
     }
 
+    // Soft tint on the whole row plus a colored bar on the first column.
     // Purple = PA, green = 2 observations, yellow = 1 observation.
     // No observation = no row color (red tag only).
-    private void RowRender(RowRenderEventArgs<TutorObservation> args)
+    private void CellRender(DataGridCellRenderEventArgs<TutorObservation> args)
     {
-        if (args.Data.Status == "PA")
-            args.Attributes["style"] = "background-color:#e8cbe8;";
-        else if (args.Data.ObsCount == 2)
-            args.Attributes["style"] = "background-color:#b5d99c;";
-        else if (args.Data.ObsCount == 1)
-            args.Attributes["style"] = "background-color:#fff2a8;";
+        if (args.Data is null) return;
+        var o = args.Data;
+
+        string? tint =
+            o.Status == "PA" ? "#faf3fa" :
+            o.ObsCount == 2  ? "#f4faf1" :
+            o.ObsCount == 1  ? "#fffbea" : null;
+
+        string? bar =
+            o.Status == "PA" ? "#b06ab3" :
+            o.ObsCount == 2  ? "#4caf50" :
+            o.ObsCount == 1  ? "#f5a623" : null;
+
+        if (tint == null) return;
+
+        var style = $"background-color:{tint};";
+        if (args.Column.Property == "Number")   // color bar on the first column only
+            style += $"box-shadow:inset 4px 0 {bar};";
+
+        args.Attributes["style"] = style;
     }
 
     private async Task AddRow()
     {
-        // The row is added to the list in OnCreateRow once it is saved.
+        // The row is saved to the database in OnCreateRow.
         await grid.InsertRow(new TutorObservation());
     }
 
@@ -162,15 +201,21 @@
 
     private async Task DeleteRow(TutorObservation obs)
     {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        db.TutorObservations.Remove(obs);
+        await db.SaveChangesAsync();
+
         rows.Remove(obs);
-        // TODO(DB): delete in the database
         ApplyView();
         await grid.Reload();
     }
 
     private async Task OnUpdateRow(TutorObservation obs)
     {
-        // TODO(DB): save changes to the database
+        await using var db = await DbFactory.CreateDbContextAsync();
+        db.TutorObservations.Update(obs);
+        await db.SaveChangesAsync();
+
         ApplyView();
         await grid.Reload();
     }
@@ -178,23 +223,13 @@
     private async Task OnCreateRow(TutorObservation obs)
     {
         obs.Number = rows.Count == 0 ? 1 : rows.Max(r => r.Number) + 1;
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        db.TutorObservations.Add(obs);
+        await db.SaveChangesAsync();   // fills in obs.Id
+
         rows.Insert(0, obs);
-        // TODO(DB): insert into the database
         ApplyView();
         await grid.Reload();
-    }
-
-    public class TutorObservation
-    {
-        public int Number { get; set; }
-        public string TutorName { get; set; } = "";
-        public string User { get; set; } = "";
-        public string? Status { get; set; }
-        public DateTime? Observ1 { get; set; }
-        public DateTime? Observ2 { get; set; }
-        public string StaffNotes { get; set; } = "";
-
-        public int ObsCount => (Observ1 != null ? 1 : 0) + (Observ2 != null ? 1 : 0);
-        public bool IsComplete => ObsCount == 2;
     }
 }

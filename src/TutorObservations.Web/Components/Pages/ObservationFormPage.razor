@@ -1,0 +1,175 @@
+@page "/observation/{TutorId:int}"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.EntityFrameworkCore
+@using TutorObservations.Web.Data
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject AuthenticationStateProvider AuthProvider
+
+<PageTitle>Observation Form</PageTitle>
+
+<a href="/observation">&larr; Back to grid</a>
+
+@if (tutor is null)
+{
+    <p class="mt-3">Tutor not found.</p>
+}
+else
+{
+    <h1>Tutor Observation Form</h1>
+    <h4>@tutor.TutorName <small class="text-muted">(@tutor.User)</small></h4>
+
+    <div class="d-flex gap-2 align-items-center mb-3">
+        <RadzenButton Text="Observation 1" Size="ButtonSize.Small"
+                      ButtonStyle="@(number == 1 ? ButtonStyle.Primary : ButtonStyle.Light)"
+                      Click="@(args => LoadForm(1))" />
+        <RadzenButton Text="Observation 2" Size="ButtonSize.Small"
+                      ButtonStyle="@(number == 2 ? ButtonStyle.Primary : ButtonStyle.Light)"
+                      Click="@(args => LoadForm(2))" />
+        <span>Status: <b>@form.Status</b></span>
+    </div>
+
+    <RadzenCard class="mb-3">
+        <h5>Details</h5>
+        <div class="d-flex flex-wrap gap-3">
+            <div>Observer<br /><b>@(form.ObserverName ?? "(you, when saved)")</b></div>
+            <div>Date and time<br />
+                <RadzenDatePicker TValue="DateTime?" @bind-Value="form.ObservedAt" ShowTime="true" DateFormat="M/d/yy h:mm tt" /></div>
+            <div>Subject<br /><RadzenTextBox @bind-Value="form.Subject" /></div>
+            <div>Location<br /><RadzenTextBox @bind-Value="form.Location" /></div>
+            <div># of students<br /><RadzenNumeric TValue="int?" @bind-Value="form.StudentCount" Style="width:100px" /></div>
+            <div>Nametag?<br /><RadzenCheckBox TValue="bool" @bind-Value="form.NametagWorn" /> Yes</div>
+        </div>
+    </RadzenCard>
+
+    <RadzenCard class="mb-3">
+        <h5>Session Notes</h5>
+        <p class="text-muted">Write events observed throughout the session, with a timeline. Example: (1:00) Student comes into CUE, tutor gets up to help them sign in at the kiosk.</p>
+        <RadzenTextArea @bind-Value="form.Summary" Rows="8" Style="width:100%" />
+    </RadzenCard>
+
+    <RadzenCard class="mb-3">
+        <h5>Session Skills Rubric</h5>
+        <p class="text-muted">Pick one rating per row.</p>
+        @foreach (var score in form.Scores)
+        {
+            <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+                <div style="width:280px"><b>@score.Category</b></div>
+                @foreach (var r in Ratings)
+                {
+                    <RadzenButton Text="@r.Label" Size="ButtonSize.Small"
+                                  ButtonStyle="@(score.Rating == r.Value ? ButtonStyle.Primary : ButtonStyle.Light)"
+                                  Click="@(args => SetRating(score, r.Value))" />
+                }
+            </div>
+        }
+    </RadzenCard>
+
+    <RadzenCard class="mb-3">
+        <h5>Post Observation Meeting</h5>
+        <div class="mb-2">Date<br />
+            <RadzenDatePicker TValue="DateTime?" @bind-Value="form.PostMeetingDate" DateFormat="M/d/yy" /></div>
+        <div class="mb-2">What did the tutor do well?<br /><RadzenTextArea @bind-Value="form.DidWell" Rows="3" Style="width:100%" /></div>
+        <div class="mb-2">What could the tutor have done better?<br /><RadzenTextArea @bind-Value="form.CouldImprove" Rows="3" Style="width:100%" /></div>
+        <div class="mb-2">One tutoring-related goal this semester<br /><RadzenTextArea @bind-Value="form.Goal" Rows="2" Style="width:100%" /></div>
+        <div class="mb-2">Action step 1<br /><RadzenTextBox @bind-Value="form.ActionStep1" Style="width:100%" /></div>
+        <div class="mb-2">Action step 2<br /><RadzenTextBox @bind-Value="form.ActionStep2" Style="width:100%" /></div>
+    </RadzenCard>
+
+    <div class="d-flex gap-2 align-items-center mb-5">
+        <RadzenButton Text="Save draft" ButtonStyle="ButtonStyle.Light" Click="@(args => Save("Draft"))" />
+        <RadzenButton Text="Submit" Click="@(args => Save("Submitted"))" />
+        <span>@message</span>
+    </div>
+}
+
+@code {
+    [Parameter] public int TutorId { get; set; }
+
+    private static readonly string[] Categories =
+    {
+        "Independent Learning",
+        "Modeling Problem Solving",
+        "Question Asking Strategies",
+        "Active Listening: Sensing & Processing",
+        "Active Listening: Responding",
+        "Individualization",
+        "Assisting in Identifying Needs",
+        "Supportive Environment"
+    };
+
+    // Assumption: 4 = Exceeds ... 1 = Needs to further develop. Confirm with the team.
+    private static readonly (int Value, string Label)[] Ratings =
+    {
+        (4, "Exceeds"), (3, "Meets"), (2, "Approaching"), (1, "Needs to develop")
+    };
+
+    private TutorObservation? tutor;
+    private ObservationForm form = new();
+    private int number = 1;
+    private string? message;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        tutor = await db.TutorObservations.FindAsync(TutorId);
+        if (tutor != null) await LoadForm(1);
+    }
+
+    private async Task LoadForm(int n)
+    {
+        number = n;
+        message = null;
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var existing = await db.ObservationForms
+            .Include(f => f.Scores)
+            .FirstOrDefaultAsync(f => f.TutorId == TutorId && f.ObservationNumber == n);
+
+        form = existing ?? new ObservationForm { TutorId = TutorId, ObservationNumber = n };
+
+        // Make sure there is one rubric row per category.
+        foreach (var c in Categories)
+        {
+            if (!form.Scores.Any(s => s.Category == c))
+                form.Scores.Add(new EvalScore { Category = c });
+        }
+        form.Scores = form.Scores.OrderBy(s => Array.IndexOf(Categories, s.Category)).ToList();
+    }
+
+    private void SetRating(EvalScore score, int value) => score.Rating = value;
+
+    private async Task Save(string status)
+    {
+        var user = (await AuthProvider.GetAuthenticationStateAsync()).User;
+
+        form.TutorId = TutorId;
+        form.ObservationNumber = number;
+        form.Status = status;
+        form.ObserverId ??= user.FindFirstValue(ClaimTypes.NameIdentifier);
+        form.ObserverName ??= user.Identity?.Name;
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+
+        if (form.Id == 0) db.ObservationForms.Add(form);
+        else db.ObservationForms.Update(form);
+        await db.SaveChangesAsync();
+
+        // Keep the grid's Observ 1 / Observ 2 dates in step with submitted forms.
+        if (status == "Submitted" && form.ObservedAt != null)
+        {
+            var roster = await db.TutorObservations.FindAsync(TutorId);
+            if (roster != null)
+            {
+                if (number == 1) roster.Observ1 = form.ObservedAt.Value.Date;
+                else roster.Observ2 = form.ObservedAt.Value.Date;
+                await db.SaveChangesAsync();
+            }
+        }
+
+        message = status == "Submitted" ? "Submitted." : "Draft saved.";
+    }
+}
