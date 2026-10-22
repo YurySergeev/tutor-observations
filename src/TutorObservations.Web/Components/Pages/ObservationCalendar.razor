@@ -1,0 +1,270 @@
+@page "/calendar"
+@rendermode InteractiveServer
+@using TutorObservations.Web.Data.Tracking
+@inject TrackingService Tracking
+@inject TimeProvider Clock
+@inject ILogger<ObservationCalendar> Logger
+
+<PageTitle>Observation Calendar</PageTitle>
+
+<h1>Observation Calendar</h1>
+<p class="text-secondary">Upcoming schedules and previous observations, populated from your saved records.</p>
+
+<section class="calendar-view" aria-label="Observation calendar">
+    <div class="calendar-toolbar">
+        <div class="calendar-navigation">
+            <RadzenButton Icon="chevron_left" ButtonStyle="ButtonStyle.Light" aria-label="Previous month"
+                          Disabled="@(loading || month.Year == 1 && month.Month == 1)" Click="@(() => MoveMonth(-1))" />
+            <RadzenButton Text="Today" ButtonStyle="ButtonStyle.Light" Disabled="@loading" Click="@GoToToday" />
+            <RadzenButton Icon="chevron_right" ButtonStyle="ButtonStyle.Light" aria-label="Next month"
+                          Disabled="@(loading || month.Year == 9999 && month.Month == 12)" Click="@(() => MoveMonth(1))" />
+            <h2 class="h4 mb-0" aria-live="polite">@month.ToString("MMMM yyyy")</h2>
+        </div>
+        <div class="calendar-filters">
+            <label class="visually-hidden" for="calendar-month">Jump to month</label>
+            <input id="calendar-month" class="form-control" type="month" value="@month.ToString("yyyy-MM")"
+                   min="0001-01" max="9999-12" disabled="@loading" @onchange="JumpToMonth" />
+            <RadzenDropDown TValue="string" @bind-Value="statusFilter" Data="@statusOptions"
+                            Change="@(_ => ApplyFilter())" aria-label="Filter observations by status" Style="width:190px" />
+            <RadzenButton Icon="refresh" Text="Refresh" ButtonStyle="ButtonStyle.Light" Disabled="@loading" Click="@LoadEvents" />
+        </div>
+    </div>
+
+    <div class="calendar-legend" aria-label="Calendar legend">
+        <span><span class="legend-swatch scheduled"></span>Scheduled</span>
+        <span><span class="legend-swatch completed"></span>Completed</span>
+        <span><span class="legend-swatch canceled"></span>Canceled</span>
+        <span><span class="legend-swatch no-show"></span>No-show</span>
+        <span class="text-secondary">Past dates and entries are shaded gray.</span>
+    </div>
+
+    @if (error is not null)
+    {
+        <div class="alert alert-danger" role="alert">@error</div>
+    }
+
+    <div class="calendar-summary text-secondary" role="status">
+        @if (loading)
+        {
+            <span>Loading observations…</span>
+        }
+        else
+        {
+            <span>@MonthCount observation@(MonthCount == 1 ? "" : "s") in @month.ToString("MMMM"). Select a date or observation to see details.</span>
+        }
+    </div>
+
+    <div class="calendar-scroll" tabindex="0" role="region" aria-label="Scrollable month calendar" aria-busy="@loading.ToString().ToLowerInvariant()">
+        <table class="calendar-month" aria-label="@month.ToString("MMMM yyyy")">
+            <thead>
+                <tr>
+                    @foreach (var name in dayNames)
+                    {
+                        <th scope="col">@name</th>
+                    }
+                </tr>
+            </thead>
+            <tbody>
+                @for (var week = 0; week < WeekCount; week++)
+                {
+                    <tr>
+                        @for (var weekday = 0; weekday < 7; weekday++)
+                        {
+                            var offset = week * 7 + weekday;
+                            // At DateTime's limits, show blank padding rather than overflowing.
+                            var ticks = GridStartTicks + offset * TimeSpan.TicksPerDay;
+                            @if (ticks < 0 || ticks > DateTime.MaxValue.Ticks)
+                            {
+                                <td></td>
+                            }
+                            else
+                            {
+                                var day = new DateTime(ticks);
+                                var dayEntries = EntriesFor(day);
+                                <td class="@DayClass(day)">
+                                    <button type="button" class="calendar-day" aria-label="@DayLabel(day, dayEntries.Count)"
+                                            aria-pressed="@((selectedDate == day).ToString().ToLowerInvariant())"
+                                            aria-current="@(day == Today ? "date" : null)" @onclick="@(() => SelectDay(day))">
+                                        @day.Day
+                                        @if (day == Today) { <span class="today-label">Today</span> }
+                                    </button>
+                                    <div class="calendar-events">
+                                        @foreach (var entry in dayEntries.Take(3))
+                                        {
+                                            <button @key="entry.ObservationId" type="button" class="@EventClass(entry)"
+                                                    title="@($"{entry.TutorName} · {entry.TimeLabel} · {entry.StatusLabel}")"
+                                                    aria-label="@($"{entry.TutorName}, {day:D}, {entry.TimeLabel}, {entry.StatusLabel}. Show details.")"
+                                                    @onclick="@(() => SelectDay(day, entry.ObservationId))">
+                                                <span class="event-name">@entry.TutorName</span>
+                                                <span class="event-caption">@entry.TimeLabel · @entry.StatusLabel</span>
+                                            </button>
+                                        }
+                                        @if (dayEntries.Count > 3)
+                                        {
+                                            <button type="button" class="calendar-more" @onclick="@(() => SelectDay(day))">
+                                                +@(dayEntries.Count - 3) more
+                                            </button>
+                                        }
+                                    </div>
+                                </td>
+                            }
+                        }
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    @if (!loading && error is null && MonthCount == 0)
+    {
+        <p class="calendar-empty text-secondary">No observations match this month. Saved schedules and completion dates appear here automatically. Use Refresh after making changes.</p>
+    }
+
+    <section class="calendar-agenda" aria-labelledby="day-details-heading" aria-live="polite">
+        <div class="agenda-heading">
+            <h2 id="day-details-heading" class="h5 mb-0">@selectedDate.ToString("dddd, MMMM d, yyyy")</h2>
+            @if (selectedDate < Today) { <span class="badge text-bg-secondary">Past date</span> }
+        </div>
+        @if (!loading && error is null)
+        {
+            var selectedEntries = EntriesFor(selectedDate);
+            @if (selectedEntries.Count == 0)
+            {
+                <p class="text-secondary mb-0">No observations match the selected date and filter.</p>
+            }
+            else
+            {
+                <div class="agenda-list">
+                    @foreach (var entry in selectedEntries)
+                    {
+                        <article @key="entry.ObservationId" class="agenda-entry @(selectedObservation == entry.ObservationId ? "highlighted" : "")">
+                            <div class="agenda-title">
+                                <h3 class="h6 mb-0">@entry.TutorName</h3>
+                                <span class="status-pill @StatusClass(entry.Status)">@entry.StatusLabel</span>
+                                @if (entry.ObservationNumber is { } number) { <span class="text-secondary">Observation @number</span> }
+                            </div>
+                            <dl>
+                                <div><dt>Time</dt><dd>@entry.TimeLabel</dd></div>
+                                <div><dt>Observer</dt><dd>@entry.Observer</dd></div>
+                                <div><dt>Location</dt><dd>@entry.Location</dd></div>
+                                <div><dt>Semester</dt><dd>@entry.Semester</dd></div>
+                            </dl>
+                            @if (entry.Status == ObservationStatus.Scheduled && entry.Date.Date < Today)
+                            {
+                                <p class="text-secondary mb-0 small">This date has passed; a completion outcome has not been recorded.</p>
+                            }
+                        </article>
+                    }
+                </div>
+            }
+        }
+    </section>
+</section>
+
+@code {
+    private static readonly string[] dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    private static readonly string[] statusOptions = ["All observations", "Scheduled", "Completed", "Canceled", "No-show"];
+    private DateTime month;
+    private DateTime selectedDate;
+    private int? selectedObservation;
+    private string statusFilter = "All observations";
+    private string? error;
+    private bool loading;
+    private List<ObservationCalendarEntry> entries = [];
+    private Dictionary<DateTime, List<ObservationCalendarEntry>> days = [];
+
+    private DateTime Today => Clock.GetLocalNow().Date;
+    private long GridStartTicks => month.Ticks - (int)month.DayOfWeek * TimeSpan.TicksPerDay;
+    private DateTime GridStart => new(Math.Max(0, GridStartTicks));
+    private int WeekCount => ((int)month.DayOfWeek + DateTime.DaysInMonth(month.Year, month.Month) + 6) / 7;
+    private int MonthCount => days.Where(d => d.Key.Year == month.Year && d.Key.Month == month.Month).Sum(d => d.Value.Count);
+
+    protected override async Task OnInitializedAsync()
+    {
+        selectedDate = Today;
+        month = new DateTime(Today.Year, Today.Month, 1);
+        await LoadEvents();
+    }
+
+    private async Task LoadEvents()
+    {
+        loading = true;
+        error = null;
+        selectedObservation = null;
+        try
+        {
+            var endTicks = GridStartTicks + WeekCount * 7L * TimeSpan.TicksPerDay;
+            var end = endTicks > DateTime.MaxValue.Ticks ? DateTime.MaxValue : new DateTime(endTicks);
+            entries = await Tracking.GetCalendarEventsAsync(GridStart, end);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Could not load the observation calendar for {Month}.", month);
+            entries = [];
+            error = "Observations could not be loaded. Please try Refresh.";
+        }
+        finally
+        {
+            ApplyFilter();
+            loading = false;
+        }
+    }
+
+    private void ApplyFilter()
+    {
+        selectedObservation = null;
+        days = entries.Where(e => statusFilter == "All observations" || e.StatusLabel == statusFilter)
+            .GroupBy(e => e.Date.Date).ToDictionary(g => g.Key, g => g.ToList());
+    }
+
+    private List<ObservationCalendarEntry> EntriesFor(DateTime day) => days.GetValueOrDefault(day) ?? [];
+
+    private void SelectDay(DateTime day, int? observationId = null)
+    {
+        selectedDate = day;
+        selectedObservation = observationId;
+    }
+
+    private async Task MoveMonth(int direction)
+    {
+        month = month.AddMonths(direction);
+        selectedDate = month.Year == Today.Year && month.Month == Today.Month ? Today : month;
+        await LoadEvents();
+    }
+
+    private async Task GoToToday()
+    {
+        selectedDate = Today;
+        month = new DateTime(Today.Year, Today.Month, 1);
+        await LoadEvents();
+    }
+
+    private async Task JumpToMonth(ChangeEventArgs args)
+    {
+        if (DateTime.TryParseExact($"{args.Value}-01", "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var target))
+        {
+            month = target;
+            selectedDate = month;
+            await LoadEvents();
+        }
+    }
+
+    private string DayClass(DateTime day) => string.Join(" ", new[]
+    {
+        day.Month != month.Month || day.Year != month.Year ? "outside-month" : "",
+        day < Today ? "past-day" : "",
+        day == Today ? "today" : "",
+        day == selectedDate ? "selected-day" : "",
+    });
+
+    private static string DayLabel(DateTime day, int count) => $"{day:D}, {count} observation{(count == 1 ? "" : "s")}. Show day details.";
+    private string EventClass(ObservationCalendarEntry entry) => $"calendar-event {StatusClass(entry.Status)} {(entry.Date.Date < Today ? "past-event" : "")}";
+    private static string StatusClass(ObservationStatus status) => status switch
+    {
+        ObservationStatus.Completed => "completed",
+        ObservationStatus.Canceled => "canceled",
+        ObservationStatus.NoShow => "no-show",
+        _ => "scheduled",
+    };
+}
