@@ -10,11 +10,47 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     // Stores the keys that protect login cookies, so users stay signed in when the hosted app restarts.
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
-    // Add the app's tables here (Tutor, Observation, ObservationForm, Location, Semester).
     public DbSet<Tutor> Tutors => Set<Tutor>();
+    public DbSet<ProgramAssistant> ProgramAssistants => Set<ProgramAssistant>();
     public DbSet<Observation> Observations => Set<Observation>();
-    public DbSet<ObservationForm> ObservationForms
-        => Set<ObservationForm>();
+    public DbSet<ObservationForm> ObservationForms => Set<ObservationForm>();
     public DbSet<Location> Locations => Set<Location>();
     public DbSet<Semester> Semesters => Set<Semester>();
+
+    protected override void OnModelCreating(ModelBuilder builder)
+    {
+        base.OnModelCreating(builder);
+
+        builder.Entity<Tutor>().HasIndex(t => t.User).IsUnique();
+        builder.Entity<ProgramAssistant>().HasIndex(p => p.Initials).IsUnique();
+        builder.Entity<ProgramAssistant>()
+            .HasOne(p => p.ApplicationUser).WithMany()
+            .HasForeignKey(p => p.ApplicationUserId)
+            .OnDelete(DeleteBehavior.SetNull);
+        builder.Entity<Location>().HasIndex(l => l.Name).IsUnique();
+        builder.Entity<Semester>().HasIndex(s => s.Name).IsUnique();
+
+        builder.Entity<Observation>(o =>
+        {
+            // Stored as text ("Completed", "InPerson") so the table is readable in SQL tools.
+            o.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+            o.Property(x => x.MeetingType).HasConversion<string>().HasMaxLength(20);
+            o.Property(x => x.AppointmentType).HasConversion<string>().HasMaxLength(20);
+
+            o.HasOne(x => x.ProgramAssistant).WithMany(p => p.Observations)
+                .HasForeignKey(x => x.ProgramAssistantId)
+                .OnDelete(DeleteBehavior.SetNull);
+            o.HasOne(x => x.Tutor).WithMany(t => t.Observations)
+                .HasForeignKey(x => x.TutorId);
+
+            // Weekly schedule and tracking views filter by date, then location.
+            o.HasIndex(x => new { x.ScheduledDate, x.LocationId });
+            o.HasIndex(x => new { x.TutorId, x.ScheduledDate });
+
+            // Business rule: at most one Observation 1 and one Observation 2 per tutor per semester.
+            o.HasIndex(x => new { x.TutorId, x.SemesterId, x.ObservationNumber })
+                .IsUnique()
+                .HasFilter("[ObservationNumber] IS NOT NULL AND [SemesterId] IS NOT NULL");
+        });
+    }
 }
