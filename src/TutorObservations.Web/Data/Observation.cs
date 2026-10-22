@@ -21,7 +21,8 @@ public class Observation
     public int? SemesterId { get; set; }
     public Semester? Semester { get; set; }
 
-    // 1 or 2 once the observation is completed; null while scheduled, canceled or a no-show.
+    // Which of the tutor's two observations this is (1 or 2). Set when the observation is completed
+    // or when its form is started; null for canceled, no-show and not-yet-assigned attempts.
     public int? ObservationNumber { get; set; }
 
     // Appointment date and time.
@@ -34,6 +35,8 @@ public class Observation
     public ObservationStatus Status { get; set; } = ObservationStatus.Scheduled;
 
     public string? Notes { get; set; }
+
+    public ObservationForm? Form { get; set; }
 }
 
 public enum ObservationStatus

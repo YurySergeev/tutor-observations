@@ -43,6 +43,20 @@ Stop the database with `docker compose down` (data is kept). `docker compose dow
 
 Only one person should add a migration at a time. If two branches both add one, re-create yours after merging.
 
+## Data model and rules
+
+- Tables: `Tutors`, `ProgramAssistants`, `Observations` (one row per scheduled attempt), `ObservationForms` + `EvalScores`
+  (the ASC form and rubric, one form per observation), `Locations`, `Semesters`. See `Data/`.
+- The observation rules (2 per semester, PAs excluded, Observation 2 due 2 weeks after Observation 1, the New / Returning
+  filters) live in `Data/Tracking/ObservationRules.cs`. Pages use `TrackingService` instead of the DbContext, so the
+  grid, Find An Observation and the form page all apply the same rules.
+- Observ 1 / Observ 2 on the grid are the completed dates of the tutor's observations numbered 1 and 2 this semester.
+  Typing a date completes (or adds) that observation; submitting a form does the same.
+
+**The app tables' migrations were rebuilt as one migration (`AddObservationTracking`).** If your local database has older
+branch migrations applied (`AddTutorObservations`, `AddTutorObservationTables`, ...), reset it once:
+`docker compose down -v`, then `docker compose up -d`.
+
 ## Importing the ASC Excel workbook
 
 `dotnet run ... -- import` loads the ASC "Observation Tracking & Scheduling" workbook into the database

@@ -70,6 +70,10 @@ builder.Services.AddIdentityCore<ApplicationUser>(options =>
 
 builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSender>();
 
+// Tracking roster, observations and forms (pages call this instead of the DbContext).
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddScoped<TutorObservations.Web.Data.Tracking.TrackingService>();
+
 if (!builder.Environment.IsDevelopment())
 {
     // Keep cookie-encryption keys in the database so logins survive container restarts.
