@@ -266,6 +266,324 @@ namespace TutorObservations.Web.Migrations
                     b.ToTable("AspNetUsers", (string)null);
                 });
 
+            modelBuilder.Entity("TutorObservations.Web.Data.EvalScore", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<int>("ObservationFormId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("Rating")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ObservationFormId", "Category")
+                        .IsUnique();
+
+                    b.ToTable("EvalScores");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.Location", b =>
+                {
+                    b.Property<int>("LocationId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("LocationId"));
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("LocationId");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("Locations");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.Observation", b =>
+                {
+                    b.Property<int>("ObservationId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("ObservationId"));
+
+                    b.Property<string>("AppointmentType")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime?>("CompletedDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("LocationId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("MeetingType")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("ObservationNumber")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("ProgramAssistantId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("ScheduledDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("SemesterId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<int>("TutorId")
+                        .HasColumnType("int");
+
+                    b.HasKey("ObservationId");
+
+                    b.HasIndex("LocationId");
+
+                    b.HasIndex("ProgramAssistantId");
+
+                    b.HasIndex("SemesterId");
+
+                    b.HasIndex("ScheduledDate", "LocationId");
+
+                    b.HasIndex("TutorId", "ScheduledDate");
+
+                    b.HasIndex("TutorId", "SemesterId", "ObservationNumber")
+                        .IsUnique()
+                        .HasFilter("[ObservationNumber] IS NOT NULL AND [SemesterId] IS NOT NULL");
+
+                    b.ToTable("Observations");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.ObservationForm", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ActionStep1")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ActionStep2")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("CouldImprove")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("DidWell")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Goal")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Location")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<bool>("NametagWorn")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("ObservationId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("ObservedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ObserverId")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ObserverName")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<DateTime?>("PostMeetingDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<int?>("StudentCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Summary")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ObservationId")
+                        .IsUnique();
+
+                    b.ToTable("ObservationForms");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.ProgramAssistant", b =>
+                {
+                    b.Property<int>("ProgramAssistantId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("ProgramAssistantId"));
+
+                    b.Property<string>("ApplicationUserId")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("FirstName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Initials")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<string>("LastName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("ProgramAssistantId");
+
+                    b.HasIndex("ApplicationUserId");
+
+                    b.HasIndex("Initials")
+                        .IsUnique();
+
+                    b.ToTable("ProgramAssistants");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.Semester", b =>
+                {
+                    b.Property<int>("SemesterId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("SemesterId"));
+
+                    b.Property<DateTime>("EndDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<DateTime>("StartDate")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("SemesterId");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("Semesters");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.TaskAnswer", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Answer")
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<int>("ObservationFormId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Question")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ObservationFormId");
+
+                    b.ToTable("TaskAnswers");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.Tutor", b =>
+                {
+                    b.Property<int>("TutorId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("TutorId"));
+
+                    b.Property<string>("FirstName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("LastName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Status")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("User")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.HasKey("TutorId");
+
+                    b.HasIndex("User")
+                        .IsUnique();
+
+                    b.HasIndex("LastName", "FirstName");
+
+                    b.ToTable("Tutors");
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
                 {
                     b.HasOne("Microsoft.AspNetCore.Identity.IdentityRole", null)
@@ -366,6 +684,101 @@ namespace TutorObservations.Web.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.EvalScore", b =>
+                {
+                    b.HasOne("TutorObservations.Web.Data.ObservationForm", "ObservationForm")
+                        .WithMany("Scores")
+                        .HasForeignKey("ObservationFormId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ObservationForm");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.Observation", b =>
+                {
+                    b.HasOne("TutorObservations.Web.Data.Location", "Location")
+                        .WithMany()
+                        .HasForeignKey("LocationId");
+
+                    b.HasOne("TutorObservations.Web.Data.ProgramAssistant", "ProgramAssistant")
+                        .WithMany("Observations")
+                        .HasForeignKey("ProgramAssistantId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("TutorObservations.Web.Data.Semester", "Semester")
+                        .WithMany()
+                        .HasForeignKey("SemesterId");
+
+                    b.HasOne("TutorObservations.Web.Data.Tutor", "Tutor")
+                        .WithMany("Observations")
+                        .HasForeignKey("TutorId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Location");
+
+                    b.Navigation("ProgramAssistant");
+
+                    b.Navigation("Semester");
+
+                    b.Navigation("Tutor");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.ObservationForm", b =>
+                {
+                    b.HasOne("TutorObservations.Web.Data.Observation", "Observation")
+                        .WithOne("Form")
+                        .HasForeignKey("TutorObservations.Web.Data.ObservationForm", "ObservationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Observation");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.ProgramAssistant", b =>
+                {
+                    b.HasOne("TutorObservations.Web.Data.ApplicationUser", "ApplicationUser")
+                        .WithMany()
+                        .HasForeignKey("ApplicationUserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("ApplicationUser");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.TaskAnswer", b =>
+                {
+                    b.HasOne("TutorObservations.Web.Data.ObservationForm", "ObservationForm")
+                        .WithMany("Tasks")
+                        .HasForeignKey("ObservationFormId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ObservationForm");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.Observation", b =>
+                {
+                    b.Navigation("Form");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.ObservationForm", b =>
+                {
+                    b.Navigation("Scores");
+
+                    b.Navigation("Tasks");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.ProgramAssistant", b =>
+                {
+                    b.Navigation("Observations");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.Tutor", b =>
+                {
+                    b.Navigation("Observations");
                 });
 #pragma warning restore 612, 618
         }
