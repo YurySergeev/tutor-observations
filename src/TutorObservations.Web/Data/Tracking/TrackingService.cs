@@ -157,6 +157,7 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
         if (observation?.Form is { } existing)
         {
             existing.Scores = existing.Scores.ToList();
+            existing.Tasks = existing.Tasks.ToList();
             return existing;
         }
 
@@ -238,7 +239,8 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             .Where(o => o.TutorId == tutorId && o.SemesterId == semesterId);
         if (includeForm)
         {
-            query = query.Include(o => o.Form).ThenInclude(f => f!.Scores);
+            query = query.Include(o => o.Form).ThenInclude(f => f!.Scores)
+                .Include(o => o.Form).ThenInclude(f => f!.Tasks);
         }
         var observations = await query.ToListAsync(ct);
 

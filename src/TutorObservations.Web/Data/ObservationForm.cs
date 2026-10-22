@@ -37,6 +37,9 @@ public class ObservationForm
     public string ActionStep2 { get; set; } = "";
 
     public List<EvalScore> Scores { get; set; } = [];
+
+    // Session task checklist ("Did the tutor ...?"), questions from RubricData.Tasks.
+    public List<TaskAnswer> Tasks { get; set; } = [];
 }
 
 public static class FormStatus
@@ -55,4 +58,15 @@ public class EvalScore
     [MaxLength(100)]
     public string Category { get; set; } = "";
     public int? Rating { get; set; }             // 4 = Exceeds ... 1 = Needs to further develop (assumed)
+}
+
+// One session task answer.
+public class TaskAnswer
+{
+    public int Id { get; set; }
+    public int ObservationFormId { get; set; }
+    public ObservationForm? ObservationForm { get; set; }
+    public string Question { get; set; } = "";
+    [MaxLength(10)]
+    public string? Answer { get; set; }   // "Yes", "No", "N/A"
 }

@@ -1,167 +1,282 @@
 @page "/observation/{TutorId:int}"
 @rendermode InteractiveServer
 @attribute [Authorize]
-@using System.Security.Claims
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
+@using System.Security.Claims
 @using TutorObservations.Web.Data
 @using TutorObservations.Web.Data.Tracking
 @inject TrackingService Tracking
-@inject AuthenticationStateProvider AuthProvider
+@inject AuthenticationStateProvider AuthState
 
-<PageTitle>Observation Form</PageTitle>
-
-<a href="/observation">&larr; Back to grid</a>
+<style>
+    .rubric { width:100%; border-collapse:collapse; table-layout:fixed; font-size:.85rem; min-width:900px; }
+    .rubric th, .rubric td { border:1px solid #cfd4da; padding:8px; vertical-align:top; }
+    .rubric th { background:#f1f3f5; text-align:center; }
+    .rubric td.cat { background:#f8f9fa; font-weight:600; width:150px; }
+    .rubric td.opt { cursor:pointer; }
+    .rubric td.opt:hover { background:#eef5ff; }
+    .rubric td.opt.sel { background:#fff2a8; outline:2px solid #f5a623; outline-offset:-2px; }
+    .codes { display:block; font-weight:400; color:#6c757d; font-size:.75rem; }
+    .yn { display:flex; gap:6px; }
+    .yn button { border:1px solid #adb5bd; background:#fff; border-radius:6px; padding:4px 14px; min-width:56px; }
+    .yn button.on { background:#fff2a8; border-color:#f5a623; font-weight:600; }
+    .task-table { width:100%; border-collapse:collapse; }
+    .task-table td { border-bottom:1px solid #e9ecef; padding:8px 4px; }
+    .field-label { font-weight:600; font-size:.85rem; margin-bottom:2px; display:block; }
+</style>
 
 @if (tutor is null)
 {
-    <p class="mt-3">Tutor not found.</p>
+    <p>Tutor not found. <a href="/observation">Back to the list</a></p>
 }
 else
 {
-    <h1>Tutor Observation Form</h1>
-    <h4>@tutor.TutorName <small class="text-muted">(@tutor.User)</small></h4>
+    <a href="/observation">&larr; Back to Observation Tracking</a>
+    <h1 class="mt-2">Tutor Observation Form</h1>
+    <p class="text-muted">
+                Title: <strong>@(tutor.FirstName) @(tutor.LastName)_@(observedAt?.ToString("M-d-yyyy")) - Observation</strong>
+    </p>
 
-    <div class="d-flex gap-2 align-items-center mb-3">
-        <RadzenButton Text="Observation 1" Size="ButtonSize.Small"
-                      ButtonStyle="@(number == 1 ? ButtonStyle.Primary : ButtonStyle.Light)"
-                      Click="@(args => LoadForm(1))" />
-        <RadzenButton Text="Observation 2" Size="ButtonSize.Small"
-                      ButtonStyle="@(number == 2 ? ButtonStyle.Primary : ButtonStyle.Light)"
-                      Click="@(args => LoadForm(2))" />
-        <span>Status: <b>@form.Status</b></span>
+    <div class="d-flex gap-2 mb-3 align-items-center">
+        <RadzenButton Text="Observation 1" ButtonStyle="@(obsNo == 1 ? ButtonStyle.Primary : ButtonStyle.Light)" Click="@(() => LoadForm(1))" />
+        <RadzenButton Text="Observation 2" ButtonStyle="@(obsNo == 2 ? ButtonStyle.Primary : ButtonStyle.Light)" Click="@(() => LoadForm(2))" />
+        <RadzenBadge Text="@form.Status" BadgeStyle="@(form.Status == "Submitted" ? BadgeStyle.Success : BadgeStyle.Warning)" />
     </div>
 
     <RadzenCard class="mb-3">
-        <h5>Details</h5>
-        <div class="d-flex flex-wrap gap-3">
-            <div>Observer<br /><b>@(form.ObserverName ?? "(you, when saved)")</b></div>
-            <div>Date and time<br />
-                <RadzenDatePicker TValue="DateTime?" @bind-Value="form.ObservedAt" ShowTime="true" DateFormat="M/d/yy h:mm tt" /></div>
-            <div>Subject<br /><RadzenTextBox @bind-Value="form.Subject" /></div>
-            <div>Location<br /><RadzenTextBox @bind-Value="form.Location" /></div>
-            <div># of students<br /><RadzenNumeric TValue="int?" @bind-Value="form.StudentCount" Style="width:100px" /></div>
-            <div>Nametag?<br /><RadzenCheckBox TValue="bool" @bind-Value="form.NametagWorn" /> Yes</div>
+        <h4>Details</h4>
+        <div class="row g-3">
+            <div class="col-md-6">
+                <span class="field-label">Tutor Name</span>
+                <RadzenTextBox Value="@tutor.TutorName" Disabled="true" Style="width:100%" />
+            </div>
+            <div class="col-md-6">
+                <span class="field-label">Observer Name</span>
+                <RadzenTextBox @bind-Value="form.ObserverName" Placeholder="Observer name" Style="width:100%" />
+            </div>
+            <div class="col-md-6">
+                <span class="field-label">Date and Time</span>
+                <RadzenDatePicker TValue="DateTime?" @bind-Value="observedAt" ShowTime="true" DateFormat="M/d/yyyy h:mm tt" Style="width:100%" />
+            </div>
+            <div class="col-md-6">
+                <span class="field-label">Subject</span>
+                <RadzenTextBox @bind-Value="form.Subject" Placeholder="e.g. Chemistry 101" Style="width:100%" />
+            </div>
+            <div class="col-md-6">
+                <span class="field-label">Location</span>
+                <RadzenTextBox @bind-Value="form.Location" Placeholder="e.g. CUE" Style="width:100%" />
+            </div>
+            <div class="col-md-3">
+                <span class="field-label"># of students</span>
+                <RadzenNumeric TValue="int?" @bind-Value="form.StudentCount" Min="0" Style="width:100%" />
+            </div>
+            <div class="col-md-3">
+                <span class="field-label">Nametag?</span>
+                <div class="yn">
+                    <button type="button" class="@(form.NametagWorn ? "on" : "")" @onclick="() => form.NametagWorn = true">Yes</button>
+                    <button type="button" class="@(!form.NametagWorn ? "on" : "")" @onclick="() => form.NametagWorn = false">No</button>
+                </div>
+            </div>
         </div>
     </RadzenCard>
 
     <RadzenCard class="mb-3">
-        <h5>Session Notes</h5>
-        <p class="text-muted">Write events observed throughout the session, with a timeline. Example: (1:00) Student comes into CUE, tutor gets up to help them sign in at the kiosk.</p>
-        <RadzenTextArea @bind-Value="form.Summary" Rows="8" Style="width:100%" />
+        <h4>Session Notes</h4>
+        <p class="text-muted">
+            Write events observed throughout the session and provide a timeline of the events. The details should be
+            thorough enough for another staff member to understand the session from start to finish.
+        </p>
+        <RadzenTextArea @bind-Value="form.Summary" Rows="10" Style="width:100%"
+                        Placeholder="*Example* (1:00) Student comes into CUE, tutor gets up to help them sign in at kiosk." />
     </RadzenCard>
 
     <RadzenCard class="mb-3">
-        <h5>Session Skills Rubric</h5>
-        <p class="text-muted">Pick one rating per row.</p>
-        @foreach (var score in form.Scores)
-        {
-            <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
-                <div style="width:280px"><b>@score.Category</b></div>
-                @foreach (var r in Ratings)
+        <h4>Session Tasks</h4>
+        <p class="text-muted">Select either Yes, No, or N/A for each of the tasks listed below. (F1-L1)</p>
+        <table class="task-table">
+            <thead><tr><th>Did the tutor…</th><th>Response</th></tr></thead>
+            <tbody>
+            @foreach (var t in form.Tasks)
+            {
+                var task = t;
+                <tr>
+                    <td>@task.Question</td>
+                    <td>
+                        <div class="yn">
+                            @foreach (var opt in answers)
+                            {
+                                var o = opt;
+                                <button type="button" class="@(task.Answer == o ? "on" : "")"
+                                        @onclick="() => task.Answer = (task.Answer == o ? null : o)">@o</button>
+                            }
+                        </div>
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </RadzenCard>
+
+    <RadzenCard class="mb-3">
+        <h4>Session Skills Rubric</h4>
+        <p class="text-muted">Select one cell per row demonstrated by the tutor during the session. Click a selected cell again to clear it.</p>
+        <div style="overflow-x:auto">
+            <table class="rubric">
+                <thead>
+                    <tr>
+                        <th style="width:150px">Category</th>
+                        <th>Exceeds Expectations</th>
+                        <th>Meets Expectations</th>
+                        <th>Approaching Expectations</th>
+                        <th>Needs to Further Develop</th>
+                    </tr>
+                </thead>
+                <tbody>
+                @foreach (var row in RubricData.Rows)
                 {
-                    <RadzenButton Text="@r.Label" Size="ButtonSize.Small"
-                                  ButtonStyle="@(score.Rating == r.Value ? ButtonStyle.Primary : ButtonStyle.Light)"
-                                  Click="@(args => SetRating(score, r.Value))" />
+                    var r = row;
+                    var score = form.Scores.First(s => s.Category == r.Category);
+                    <tr>
+                        <td class="cat">@r.Category<span class="codes">@r.Codes</span></td>
+                        <td class="opt @(score.Rating == 4 ? "sel" : "")" @onclick="() => Pick(score, 4)">@r.Exceeds</td>
+                        <td class="opt @(score.Rating == 3 ? "sel" : "")" @onclick="() => Pick(score, 3)">@r.Meets</td>
+                        <td class="opt @(score.Rating == 2 ? "sel" : "")" @onclick="() => Pick(score, 2)">@r.Approaching</td>
+                        <td class="opt @(score.Rating == 1 ? "sel" : "")" @onclick="() => Pick(score, 1)">@r.Needs</td>
+                    </tr>
                 }
-            </div>
-        }
+                </tbody>
+            </table>
+        </div>
     </RadzenCard>
 
     <RadzenCard class="mb-3">
-        <h5>Post Observation Meeting</h5>
-        <div class="mb-2">Date<br />
-            <RadzenDatePicker TValue="DateTime?" @bind-Value="form.PostMeetingDate" DateFormat="M/d/yy" /></div>
-        <div class="mb-2">What did the tutor do well?<br /><RadzenTextArea @bind-Value="form.DidWell" Rows="3" Style="width:100%" /></div>
-        <div class="mb-2">What could the tutor have done better?<br /><RadzenTextArea @bind-Value="form.CouldImprove" Rows="3" Style="width:100%" /></div>
-        <div class="mb-2">One tutoring-related goal this semester<br /><RadzenTextArea @bind-Value="form.Goal" Rows="2" Style="width:100%" /></div>
-        <div class="mb-2">Action step 1<br /><RadzenTextBox @bind-Value="form.ActionStep1" Style="width:100%" /></div>
-        <div class="mb-2">Action step 2<br /><RadzenTextBox @bind-Value="form.ActionStep2" Style="width:100%" /></div>
+        <h4>Post Observation Meeting</h4>
+        <div class="mb-3" style="max-width:260px">
+            <span class="field-label">Date</span>
+            <RadzenDatePicker TValue="DateTime?" @bind-Value="postDate" AllowClear="true" DateFormat="M/d/yyyy" Style="width:100%" />
+        </div>
+        <p class="text-muted">
+            Use the Session Skills Rubric to guide the conversation. In what areas is the tutor meeting or exceeding
+            expectations? Are there any areas that need to be developed further? If so, discuss strategies for building those skills.
+        </p>
+        <span class="field-label">What did the tutor do well?</span>
+        <RadzenTextArea @bind-Value="form.DidWell" Rows="4" Style="width:100%" class="mb-3" />
+        <span class="field-label">What could the tutor have done better?</span>
+        <RadzenTextArea @bind-Value="form.CouldImprove" Rows="4" Style="width:100%" class="mb-3" />
+        <span class="field-label">Choose one tutoring-related goal you would like to achieve this semester.</span>
+        <RadzenTextArea @bind-Value="form.Goal" Rows="3" Style="width:100%" class="mb-3" />
+        <span class="field-label">List two action steps you can take to work towards your goal.</span>
+        <RadzenTextBox @bind-Value="form.ActionStep1" Placeholder="1. Action step" Style="width:100%" class="mb-2" />
+        <RadzenTextBox @bind-Value="form.ActionStep2" Placeholder="2. Action step" Style="width:100%" />
     </RadzenCard>
 
-    <div class="d-flex gap-2 align-items-center mb-5">
-        <RadzenButton Text="Save draft" ButtonStyle="ButtonStyle.Light" Click="@(args => Save(FormStatus.Draft))" />
-        <RadzenButton Text="Submit" Click="@(args => Save(FormStatus.Submitted))" />
-        <span>@message</span>
-        @if (error is not null)
-        {
-            <span class="text-danger">@error</span>
-        }
+    @if (!string.IsNullOrEmpty(message))
+    {
+        <div class="alert alert-info">@message</div>
+    }
+
+    <div class="d-flex gap-2 mb-5">
+        <RadzenButton Text="Save draft" ButtonStyle="ButtonStyle.Light" Disabled="@saving" Click="@(() => Save(FormStatus.Draft))" />
+        <RadzenButton Text="Submit" ButtonStyle="ButtonStyle.Success" Disabled="@saving" Click="@(() => Save(FormStatus.Submitted))" />
     </div>
 }
 
 @code {
     [Parameter] public int TutorId { get; set; }
 
-    private static readonly string[] Categories =
-    {
-        "Independent Learning",
-        "Modeling Problem Solving",
-        "Question Asking Strategies",
-        "Active Listening: Sensing & Processing",
-        "Active Listening: Responding",
-        "Individualization",
-        "Assisting in Identifying Needs",
-        "Supportive Environment"
-    };
-
-    // Assumption: 4 = Exceeds ... 1 = Needs to further develop. Confirm with the team.
-    private static readonly (int Value, string Label)[] Ratings =
-    {
-        (4, "Exceeds"), (3, "Meets"), (2, "Approaching"), (1, "Needs to develop")
-    };
+    private readonly string[] answers = { "Yes", "No", "N/A" };
 
     private Tutor? tutor;
     private ObservationForm form = new();
-    private int number = 1;
+    private int obsNo = 1;
+    private DateTime? observedAt;
+    private DateTime? postDate;
     private string? message;
-    private string? error;
+    private bool saving;
+    private string observerId = "";
+    private string observerName = "";
 
-    protected override async Task OnParametersSetAsync()
+    protected override async Task OnInitializedAsync()
     {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        observerId = auth.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "";
+        observerName = auth.User.Identity?.Name ?? "";
+
         tutor = await Tracking.GetTutorAsync(TutorId);
         if (tutor != null) await LoadForm(1);
     }
 
-    // The form for Observation 1 or 2 (new forms are pre-filled from the scheduled observation).
     private async Task LoadForm(int n)
     {
-        number = n;
+        obsNo = n;
         message = null;
-        error = null;
 
+        // The saved form for Observation n, or a new one pre-filled from the scheduled observation.
         form = await Tracking.LoadFormAsync(TutorId, n);
-
-        // Make sure there is one rubric row per category.
-        foreach (var c in Categories)
+        var isNew = form.Id == 0;
+        if (isNew)
         {
-            if (!form.Scores.Any(s => s.Category == c))
-                form.Scores.Add(new EvalScore { Category = c });
+            form.ObserverName = observerName;
         }
-        form.Scores = form.Scores.OrderBy(s => Array.IndexOf(Categories, s.Category)).ToList();
+
+        // Make sure every rubric row and task exists, also for forms saved before these existed.
+        foreach (var r in RubricData.Rows)
+            if (!form.Scores.Any(s => s.Category == r.Category))
+                form.Scores.Add(new EvalScore { Category = r.Category });
+
+        foreach (var t in RubricData.Tasks)
+            if (!form.Tasks.Any(x => x.Question == t))
+                form.Tasks.Add(new TaskAnswer { Question = t });
+
+        // Keep the PDF order.
+        form.Tasks = form.Tasks.OrderBy(x => Array.IndexOf(RubricData.Tasks, x.Question)).ToList();
+
+        observedAt = isNew ? form.ObservedAt ?? DateTime.Now : form.ObservedAt;
+        postDate = form.PostMeetingDate;
     }
 
-    private void SetRating(EvalScore score, int value) => score.Rating = value;
+    private static void Pick(EvalScore score, int rating)
+        => score.Rating = score.Rating == rating ? null : rating;
 
-    // Submitting completes the observation, so the grid's Observ 1 / Observ 2 date updates with it.
     private async Task Save(string status)
     {
-        var user = (await AuthProvider.GetAuthenticationStateAsync()).User;
         message = null;
-        error = null;
 
+        if (status == FormStatus.Submitted)
+        {
+            if (form.Scores.Any(s => s.Rating == null))
+            {
+                message = "Select a level in every row of the rubric before submitting.";
+                return;
+            }
+            if (form.Tasks.Any(t => t.Answer == null))
+            {
+                message = "Answer every session task before submitting.";
+                return;
+            }
+        }
+
+        saving = true;
         try
         {
-            await Tracking.SaveFormAsync(TutorId, number, form, status,
-                user.FindFirstValue(ClaimTypes.NameIdentifier), user.Identity?.Name);
+            form.ObserverId = observerId;
+            if (string.IsNullOrWhiteSpace(form.ObserverName)) form.ObserverName = observerName;
+            form.ObservedAt = observedAt ?? DateTime.Now;
+            form.PostMeetingDate = postDate;
+
+            // Submitting completes Observation N, so the date shows on the tracking grid.
+            await Tracking.SaveFormAsync(TutorId, obsNo, form, status, observerId, observerName);
+            await LoadForm(obsNo); // fresh copy with database ids
+            message = status == FormStatus.Submitted ? "Submitted. The date was added to the tutor list." : "Draft saved.";
         }
         catch (TrackingException ex)
         {
-            error = ex.Message;
-            return;
+            message = ex.Message;
         }
-
-        await LoadForm(number); // fresh copy with database ids
-        message = status == FormStatus.Submitted ? "Submitted." : "Draft saved.";
+        finally
+        {
+            saving = false;
+        }
     }
 }

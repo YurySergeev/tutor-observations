@@ -18,6 +18,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<Location> Locations => Set<Location>();
     public DbSet<Semester> Semesters => Set<Semester>();
 
+    public DbSet<TaskAnswer> TaskAnswers => Set<TaskAnswer>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);

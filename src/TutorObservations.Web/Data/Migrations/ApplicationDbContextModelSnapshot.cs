@@ -518,6 +518,32 @@ namespace TutorObservations.Web.Migrations
                     b.ToTable("Semesters");
                 });
 
+            modelBuilder.Entity("TutorObservations.Web.Data.TaskAnswer", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Answer")
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<int>("ObservationFormId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Question")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ObservationFormId");
+
+                    b.ToTable("TaskAnswers");
+                });
+
             modelBuilder.Entity("TutorObservations.Web.Data.Tutor", b =>
                 {
                     b.Property<int>("TutorId")
@@ -722,6 +748,17 @@ namespace TutorObservations.Web.Migrations
                     b.Navigation("ApplicationUser");
                 });
 
+            modelBuilder.Entity("TutorObservations.Web.Data.TaskAnswer", b =>
+                {
+                    b.HasOne("TutorObservations.Web.Data.ObservationForm", "ObservationForm")
+                        .WithMany("Tasks")
+                        .HasForeignKey("ObservationFormId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ObservationForm");
+                });
+
             modelBuilder.Entity("TutorObservations.Web.Data.Observation", b =>
                 {
                     b.Navigation("Form");
@@ -730,6 +767,8 @@ namespace TutorObservations.Web.Migrations
             modelBuilder.Entity("TutorObservations.Web.Data.ObservationForm", b =>
                 {
                     b.Navigation("Scores");
+
+                    b.Navigation("Tasks");
                 });
 
             modelBuilder.Entity("TutorObservations.Web.Data.ProgramAssistant", b =>

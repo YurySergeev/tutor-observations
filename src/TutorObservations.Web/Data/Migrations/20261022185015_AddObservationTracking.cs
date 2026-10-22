@@ -178,6 +178,27 @@ namespace TutorObservations.Web.Migrations
                         onDelete: ReferentialAction.Cascade);
                 });
 
+            migrationBuilder.CreateTable(
+                name: "TaskAnswers",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    ObservationFormId = table.Column<int>(type: "int", nullable: false),
+                    Question = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    Answer = table.Column<string>(type: "nvarchar(10)", maxLength: 10, nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_TaskAnswers", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_TaskAnswers_ObservationForms_ObservationFormId",
+                        column: x => x.ObservationFormId,
+                        principalTable: "ObservationForms",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
             migrationBuilder.CreateIndex(
                 name: "IX_EvalScores_ObservationFormId_Category",
                 table: "EvalScores",
@@ -246,6 +267,11 @@ namespace TutorObservations.Web.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
+                name: "IX_TaskAnswers_ObservationFormId",
+                table: "TaskAnswers",
+                column: "ObservationFormId");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_Tutors_LastName_FirstName",
                 table: "Tutors",
                 columns: new[] { "LastName", "FirstName" });
@@ -262,6 +288,9 @@ namespace TutorObservations.Web.Migrations
         {
             migrationBuilder.DropTable(
                 name: "EvalScores");
+
+            migrationBuilder.DropTable(
+                name: "TaskAnswers");
 
             migrationBuilder.DropTable(
                 name: "ObservationForms");

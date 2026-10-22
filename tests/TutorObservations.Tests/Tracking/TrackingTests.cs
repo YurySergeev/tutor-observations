@@ -175,6 +175,7 @@ public sealed class TrackingServiceTests : IDisposable
         Assert.Equal(new DateTime(2026, 10, 20, 15, 0, 0), form.ObservedAt); // pre-filled from the schedule
         form.Summary = "Notes";
         form.Scores.Add(new EvalScore { Category = "Independent Learning", Rating = 4 });
+        form.Tasks.Add(new TaskAnswer { Question = "Recap the session?", Answer = "Yes" });
 
         await service.SaveFormAsync(row.Id, 1, form, FormStatus.Draft, "user-1", "pa@kent.edu");
         Assert.Null((await service.GetRowsAsync()).Single().Observ1); // a draft does not complete it
@@ -182,6 +183,7 @@ public sealed class TrackingServiceTests : IDisposable
         form = await service.LoadFormAsync(row.Id, 1);
         Assert.Equal("Notes", form.Summary);
         Assert.Equal(4, Assert.Single(form.Scores).Rating);
+        Assert.Equal("Yes", Assert.Single(form.Tasks).Answer);
         await service.SaveFormAsync(row.Id, 1, form, FormStatus.Submitted, "user-1", "pa@kent.edu");
 
         Assert.Equal(new DateTime(2026, 10, 20), (await service.GetRowsAsync()).Single().Observ1);
