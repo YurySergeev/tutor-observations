@@ -46,7 +46,7 @@ public static partial class ImportPlanBuilder
         };
 
         var pas = BuildProgramAssistants(parsed, plan);
-        var tutors = BuildTutors(parsed, plan);
+        var (tutors, tutorsByRow) = BuildTutors(parsed, plan);
         var locations = new Dictionary<string, Location>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var attempt in parsed.Attempts)
@@ -101,7 +101,7 @@ public static partial class ImportPlanBuilder
             });
         }
 
-        ReconcileWithTracking(parsed, tutors, plan);
+        ReconcileWithTracking(parsed, tutorsByRow, plan);
         NumberCompletedObservations(plan);
         return plan;
     }
@@ -130,9 +130,10 @@ public static partial class ImportPlanBuilder
         return byInitials;
     }
 
-    private static Dictionary<string, Tutor> BuildTutors(ParsedWorkbook parsed, ImportPlan plan)
+    private static (Dictionary<string, Tutor> ByName, Dictionary<int, Tutor> ByRow) BuildTutors(ParsedWorkbook parsed, ImportPlan plan)
     {
         var byName = new Dictionary<string, Tutor>();
+        var byRow = new Dictionary<int, Tutor>();
         var usernames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var t in parsed.Tutors)
         {
@@ -160,18 +161,20 @@ public static partial class ImportPlanBuilder
                 plan.Report.Warn(where, $"Unexpected status '{status}' kept as-is.");
             }
 
-            var tutor = new Tutor { TutorName = t.Name, User = t.Username, Status = status, Notes = t.Notes };
+            var (last, first) = SplitName(t.Name);
+            var tutor = new Tutor { LastName = last, FirstName = first, User = t.Username, Status = status, Notes = t.Notes };
             byName[Key(t.Name)] = tutor;
+            byRow[t.Row] = tutor;
             plan.Tutors.Add(tutor);
         }
-        return byName;
+        return (byName, byRow);
     }
 
-    private static void ReconcileWithTracking(ParsedWorkbook parsed, Dictionary<string, Tutor> tutors, ImportPlan plan)
+    private static void ReconcileWithTracking(ParsedWorkbook parsed, Dictionary<int, Tutor> tutorsByRow, ImportPlan plan)
     {
         foreach (var t in parsed.Tutors)
         {
-            if (!tutors.TryGetValue(Key(t.Name), out var tutor) || tutor.TutorName != t.Name)
+            if (!tutorsByRow.TryGetValue(t.Row, out var tutor))
             {
                 continue;
             }
@@ -245,6 +248,13 @@ public static partial class ImportPlanBuilder
                 plan.Report.Warn("Tracking", $"'{tutor.TutorName}' has {completed.Count} completed observations; only the first two are numbered.");
             }
         }
+    }
+
+    // "Last, First" -> ("Last", "First"). A name without a comma is all last name.
+    public static (string Last, string First) SplitName(string name)
+    {
+        var comma = name.IndexOf(',');
+        return comma < 0 ? (name.Trim(), "") : (name[..comma].Trim(), name[(comma + 1)..].Trim());
     }
 
     // Name matching key: case-insensitive, single spaces, space after the comma optional.

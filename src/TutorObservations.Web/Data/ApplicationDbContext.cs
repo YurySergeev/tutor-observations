@@ -14,6 +14,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<ProgramAssistant> ProgramAssistants => Set<ProgramAssistant>();
     public DbSet<Observation> Observations => Set<Observation>();
     public DbSet<ObservationForm> ObservationForms => Set<ObservationForm>();
+    public DbSet<EvalScore> EvalScores => Set<EvalScore>();
     public DbSet<Location> Locations => Set<Location>();
     public DbSet<Semester> Semesters => Set<Semester>();
 
@@ -22,6 +23,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         base.OnModelCreating(builder);
 
         builder.Entity<Tutor>().HasIndex(t => t.User).IsUnique();
+        builder.Entity<Tutor>().HasIndex(t => new { t.LastName, t.FirstName });
         builder.Entity<ProgramAssistant>().HasIndex(p => p.Initials).IsUnique();
         builder.Entity<ProgramAssistant>()
             .HasOne(p => p.ApplicationUser).WithMany()
@@ -52,5 +54,13 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
                 .IsUnique()
                 .HasFilter("[ObservationNumber] IS NOT NULL AND [SemesterId] IS NOT NULL");
         });
+
+        // One form per observation (class diagram: Observation 1 -- 0..1 ObservationForm).
+        builder.Entity<ObservationForm>()
+            .HasOne(f => f.Observation).WithOne(o => o.Form)
+            .HasForeignKey<ObservationForm>(f => f.ObservationId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<EvalScore>()
+            .HasIndex(s => new { s.ObservationFormId, s.Category }).IsUnique();
     }
 }
