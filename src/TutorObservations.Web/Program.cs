@@ -6,8 +6,16 @@ using Microsoft.EntityFrameworkCore;
 using TutorObservations.Web.Components;
 using TutorObservations.Web.Components.Account;
 using TutorObservations.Web.Data;
+using TutorObservations.Web.Data.Import;
 
-var builder = WebApplication.CreateBuilder(args);
+// "dotnet run -- import <workbook.xlsx> ..." loads the ASC Excel workbook instead of starting the web server.
+var importArgs = args.Length > 0 && args[0] == ImportCommand.Name ? args[1..] : null;
+
+var builder = WebApplication.CreateBuilder(importArgs is null ? args : []);
+if (importArgs is not null)
+{
+    builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning);
+}
 
 // Add services to the container.
 builder.Services.AddRazorComponents()
@@ -62,6 +70,10 @@ builder.Services.AddIdentityCore<ApplicationUser>(options =>
 
 builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSender>();
 
+// Tracking roster, observations and forms (pages call this instead of the DbContext).
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddScoped<TutorObservations.Web.Data.Tracking.TrackingService>();
+
 if (!builder.Environment.IsDevelopment())
 {
     // Keep cookie-encryption keys in the database so logins survive container restarts.
@@ -83,6 +95,12 @@ var app = builder.Build();
 if (app.Configuration.GetValue("Database:InitializeOnStartup", false))
 {
     await DbInitializer.InitializeAsync(app.Services);
+}
+
+if (importArgs is not null)
+{
+    Environment.ExitCode = await ImportCommand.RunAsync(app.Services, importArgs);
+    return;
 }
 
 // Configure the HTTP request pipeline.

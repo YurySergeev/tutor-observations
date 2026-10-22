@@ -1,0 +1,67 @@
+@page "/observationScheduling"
+@rendermode InteractiveServer
+@using TutorObservations.Web.Data.Tracking
+@inject TrackingService Tracking
+@inject TimeProvider Clock
+
+<PageTitle>Observation Scheduling</PageTitle>
+
+<h1>Observation Scheduling</h1>
+
+<RadzenDropDown 
+    @bind-Value="selectedFilter"
+    Data="@filterOptions"
+    Placeholder="Filter Tutors"
+    AllowClear="true" 
+    Style="width:250px" />
+
+<RadzenButton 
+    Text="Filter" 
+    Icon="filter_alt" 
+    Click="@Filter" 
+    class="mb-2" />
+
+<RadzenDataGrid @ref="grid" Data="@filteredTutors" TItem="TutorRow">
+    <Columns>
+        <RadzenDataGridColumn TItem="TutorRow" Property="TutorName" Title="Tutor Name" />
+
+        <RadzenDataGridColumn TItem="TutorRow" Property="User" Title="User" />
+
+        <RadzenDataGridColumn TItem="TutorRow" Property="Status" Title="Status" />
+
+        <RadzenDataGridColumn TItem="TutorRow" Property="Observ1" Title="Observation 1" FormatString="{0:M/d/yy}" />
+
+        <RadzenDataGridColumn TItem="TutorRow" Property="Observ2" Title="Observation 2" FormatString="{0:M/d/yy}" />
+    </Columns>
+</RadzenDataGrid>
+
+@code {
+    private RadzenDataGrid<TutorRow> grid = default!;
+    private string? selectedFilter;
+
+    // Paige's filters; the rules themselves live in ObservationRules so the tracking grid uses the same ones.
+    private readonly List<string> filterOptions = new()
+    {
+        ObservationRules.NewAll,
+        ObservationRules.ReturningAll,
+        ObservationRules.NewObservation1Needed,
+        ObservationRules.ReturningObservation1Needed,
+        ObservationRules.NewObservation2Needed,
+        ObservationRules.ReturningObservation2Needed,
+        ObservationRules.BothCompleted
+    };
+
+    private List<TutorRow> tutors = new();
+    private List<TutorRow> filteredTutors = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        tutors = await Tracking.GetRowsAsync();
+        filteredTutors = tutors.ToList();
+    }
+
+    private void Filter()
+    {
+        filteredTutors = ObservationRules.Apply(selectedFilter, tutors, Clock.GetLocalNow().Date).ToList();
+    }
+}
