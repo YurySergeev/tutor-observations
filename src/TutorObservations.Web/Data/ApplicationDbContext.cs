@@ -17,6 +17,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<ObservationForm> ObservationForms => Set<ObservationForm>();
     public DbSet<EvalScore> EvalScores => Set<EvalScore>();
 
+    public DbSet<TaskAnswer> TaskAnswers => Set<TaskAnswer>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);

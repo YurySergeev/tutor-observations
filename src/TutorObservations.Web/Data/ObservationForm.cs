@@ -31,6 +31,8 @@ public class ObservationForm
     public string ActionStep2 { get; set; } = "";
 
     public List<EvalScore> Scores { get; set; } = new();
+
+    public List<TaskAnswer> Tasks { get; set; } = new();
 }
 
 // One rubric row: a category and a rating from 1 to 4.
@@ -41,4 +43,14 @@ public class EvalScore
     public ObservationForm? ObservationForm { get; set; }
     public string Category { get; set; } = "";
     public int? Rating { get; set; }             // 4 = Exceeds ... 1 = Needs to further develop (assumed)
+}
+
+
+public class TaskAnswer
+{
+    public int Id { get; set; }
+    public int ObservationFormId { get; set; }
+    public ObservationForm? ObservationForm { get; set; }
+    public string Question { get; set; } = "";
+    public string? Answer { get; set; }   // "Yes", "No", "N/A"
 }
