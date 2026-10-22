@@ -101,7 +101,7 @@
     private RadzenDataGrid<TutorObservation> grid = default!;
 
     private readonly string[] statuses = { "New", "PA" };
-    private readonly string[] views = { "All", "New tutors", "Needs observation", "Complete (2 obs.)", "PAs" };
+    private readonly string[] views = { "All", "Needs Obs 1", "Needs Obs 2", "Complete", "PAs" };
     private string view = "All";
 
     // FAKE DATA ONLY until the ASC approves hosting real records (see README).
@@ -122,11 +122,26 @@
     {
         shown = view switch
         {
-            "New tutors"        => rows.Where(r => r.Status == "New").ToList(),
-            "Needs observation" => rows.Where(r => r.Status != "PA" && !r.IsComplete).ToList(),
-            "Complete (2 obs.)" => rows.Where(r => r.IsComplete).ToList(),
-            "PAs"               => rows.Where(r => r.Status == "PA").ToList(),
-            _                   => rows.ToList()
+            "Needs Obs 1" => rows
+                .Where(r => r.Status != "PA" && r.Observ1 == null)
+                .ToList(),
+
+            "Needs Obs 2" => rows
+                .Where(r => r.Status != "PA"
+                    && r.Observ1 != null
+                    && r.Observ1 <= DateTime.Today.AddDays(-14)
+                    && r.Observ2 == null)
+                .ToList(),
+
+            "Complete" => rows
+                .Where(r => r.IsComplete)
+                .ToList(),
+
+            "PAs" => rows
+                .Where(r => r.Status == "PA")
+                .ToList(),
+
+            _ => rows.ToList()
         };
     }
 
