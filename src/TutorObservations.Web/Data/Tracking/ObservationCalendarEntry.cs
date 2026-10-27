@@ -12,6 +12,9 @@ public sealed record ObservationCalendarEntry(
     string Location,
     string Semester)
 {
+    public string? TutorStatus { get; init; }
+    public int CompletedObservationCount { get; init; }
+    public TutorProgressAppearance? NameAppearance => TutorProgressAppearance.For(TutorStatus, CompletedObservationCount);
     public string StatusLabel => Status == ObservationStatus.NoShow ? "No-show" : Status.ToString();
-    public string TimeLabel => Date.TimeOfDay == TimeSpan.Zero ? "Date only" : Date.ToString("h:mm tt");
+    public string TimeLabel => Date.TimeOfDay == TimeSpan.Zero ? "" : Date.ToString("h:mm tt");
 }

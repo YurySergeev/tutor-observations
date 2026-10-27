@@ -23,6 +23,14 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             .Select(o => new
             {
                 o.ObservationId, o.TutorId, o.Tutor.FirstName, o.Tutor.LastName,
+                TutorStatus = o.Tutor.Status,
+                // Progress matches the roster's numbered, dated completions for this semester,
+                // including completions outside the visible calendar month.
+                CompletedObservationCount = o.Tutor.Observations
+                    .Where(completed => completed.SemesterId == o.SemesterId &&
+                        completed.Status == ObservationStatus.Completed && completed.CompletedDate != null &&
+                        (completed.ObservationNumber == 1 || completed.ObservationNumber == 2))
+                    .Select(completed => completed.ObservationNumber).Distinct().Count(),
                 o.Status, o.ObservationNumber,
                 Date = o.Status == ObservationStatus.Completed
                     ? o.CompletedDate ?? (o.Form != null ? o.Form.ObservedAt : null) ?? o.ScheduledDate
@@ -57,7 +65,11 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
                 date, o.Status, o.ObservationNumber,
                 string.IsNullOrWhiteSpace(observer) ? "Unassigned" : observer,
                 string.IsNullOrWhiteSpace(location) ? "Not specified" : location,
-                o.SemesterName ?? "Not specified");
+                o.SemesterName ?? "Not specified")
+            {
+                TutorStatus = o.TutorStatus,
+                CompletedObservationCount = o.CompletedObservationCount,
+            };
         }).OrderBy(o => o.Date).ThenBy(o => o.TutorName).ToList();
     }
 

@@ -188,21 +188,12 @@
         if (args.Data is null) return;
         var o = args.Data;
 
-        string? tint =
-            o.Status == "PA" ? "#faf3fa" :
-            o.ObsCount == 2  ? "#f4faf1" :
-            o.ObsCount == 1  ? "#fffbea" : null;
+        var appearance = TutorProgressAppearance.For(o.Status, o.ObsCount);
+        if (appearance is null) return;
 
-        string? bar =
-            o.Status == "PA" ? "#b06ab3" :
-            o.ObsCount == 2  ? "#4caf50" :
-            o.ObsCount == 1  ? "#f5a623" : null;
-
-        if (tint == null) return;
-
-        var style = $"background-color:{tint};";
+        var style = $"background-color:{appearance.Tint};";
         if (args.Column?.Property == "Number")   // color bar on the first column only
-            style += $"box-shadow:inset 4px 0 {bar};";
+            style += $"box-shadow:inset 4px 0 {appearance.Bar};";
 
         args.Attributes["style"] = style;
     }

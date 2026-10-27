@@ -1,9 +1,11 @@
 @page "/calendar"
 @rendermode InteractiveServer
+@implements IAsyncDisposable
 @using TutorObservations.Web.Data.Tracking
 @inject TrackingService Tracking
 @inject TimeProvider Clock
 @inject ILogger<ObservationCalendar> Logger
+@inject IJSRuntime JS
 
 <PageTitle>Observation Calendar</PageTitle>
 
@@ -31,11 +33,18 @@
     </div>
 
     <div class="calendar-legend" aria-label="Calendar legend">
-        <span><span class="legend-swatch scheduled"></span>Scheduled</span>
-        <span><span class="legend-swatch completed"></span>Completed</span>
-        <span><span class="legend-swatch canceled"></span>Canceled</span>
-        <span><span class="legend-swatch no-show"></span>No-show</span>
+        <RadzenBadge Text="Scheduled" BadgeStyle="BadgeStyle.Info" />
+        <RadzenBadge Text="Completed" BadgeStyle="BadgeStyle.Success" />
+        <RadzenBadge Text="Canceled" BadgeStyle="BadgeStyle.Danger" />
+        <RadzenBadge Text="No-show" BadgeStyle="BadgeStyle.Warning" />
         <span class="text-secondary">Past dates and entries are shaded gray.</span>
+    </div>
+    <div class="calendar-legend progress-legend" aria-label="Tutor progress legend">
+        <span class="text-secondary">Tutor progress:</span>
+        <RadzenBadge Text="No Obs." BadgeStyle="BadgeStyle.Danger" />
+        <RadzenBadge Text="1 Complete Obs." Style="background:#fff2a8;color:#000" />
+        <RadzenBadge Text="2 Complete Obs." BadgeStyle="BadgeStyle.Success" />
+        <RadzenBadge Text="PA" Style="background:#e8cbe8;color:#000" />
     </div>
 
     @if (error is not null)
@@ -91,17 +100,18 @@
                                     <div class="calendar-events">
                                         @foreach (var entry in dayEntries.Take(3))
                                         {
-                                            <button @key="entry.ObservationId" type="button" class="@EventClass(entry)"
-                                                    title="@($"{entry.TutorName} · {entry.TimeLabel} · {entry.StatusLabel}")"
-                                                    aria-label="@($"{entry.TutorName}, {day:D}, {entry.TimeLabel}, {entry.StatusLabel}. Show details.")"
+                                            <button @key="entry.ObservationId" type="button" class="@EventClass(entry)" style="@entry.NameAppearance?.RowStyle"
+                                                    title="@($"{entry.TutorName} · {EntryCaption(entry)}")"
+                                                    aria-label="@($"{entry.TutorName}, {day:D}, {EntryCaption(entry)}. Show details.")"
                                                     @onclick="@(() => SelectDay(day, entry.ObservationId))">
-                                                <span class="event-name">@entry.TutorName</span>
-                                                <span class="event-caption">@entry.TimeLabel · @entry.StatusLabel</span>
+                                                <span class="event-name" title="@entry.NameAppearance?.Label">@entry.TutorName</span>
+                                                <span class="event-caption">@EntryCaption(entry)</span>
                                             </button>
                                         }
                                         @if (dayEntries.Count > 3)
                                         {
-                                            <button type="button" class="calendar-more" @onclick="@(() => SelectDay(day))">
+                                            <button type="button" class="calendar-more" aria-haspopup="dialog"
+                                                    aria-label="@($"Show all {dayEntries.Count} observations for {day:D}")" @onclick="@(() => SelectDay(day))">
                                                 +@(dayEntries.Count - 3) more
                                             </button>
                                         }
@@ -120,11 +130,20 @@
         <p class="calendar-empty text-secondary">No observations match this month. Saved schedules and completion dates appear here automatically. Use Refresh after making changes.</p>
     }
 
-    <section class="calendar-agenda" aria-labelledby="day-details-heading" aria-live="polite">
-        <div class="agenda-heading">
-            <h2 id="day-details-heading" class="h5 mb-0">@selectedDate.ToString("dddd, MMMM d, yyyy")</h2>
-            @if (selectedDate < Today) { <span class="badge text-bg-secondary">Past date</span> }
+    <dialog @ref="dayDialog" class="calendar-modal" aria-labelledby="day-details-heading" aria-describedby="day-observation-count">
+        <div class="calendar-modal-header">
+            <div>
+                <div class="agenda-heading">
+                    <h2 id="day-details-heading" class="h5 mb-0">@selectedDate.ToString("dddd, MMMM d, yyyy")</h2>
+                    @if (selectedDate < Today) { <RadzenBadge Text="Past date" BadgeStyle="BadgeStyle.Secondary" /> }
+                </div>
+                <p id="day-observation-count" class="text-secondary small mb-0">
+                    @EntriesFor(selectedDate).Count observation@(EntriesFor(selectedDate).Count == 1 ? "" : "s")
+                </p>
+            </div>
+            <button type="button" class="btn-close" aria-label="Close observations" autofocus @onclick="CloseDayDialog"></button>
         </div>
+        <div class="calendar-modal-body" tabindex="0" role="region" aria-label="Observations for the selected day">
         @if (!loading && error is null)
         {
             var selectedEntries = EntriesFor(selectedDate);
@@ -137,14 +156,17 @@
                 <div class="agenda-list">
                     @foreach (var entry in selectedEntries)
                     {
-                        <article @key="entry.ObservationId" class="agenda-entry @(selectedObservation == entry.ObservationId ? "highlighted" : "")">
+                        <article @key="entry.ObservationId" class="agenda-entry @(selectedObservation == entry.ObservationId ? "highlighted" : "")" style="@entry.NameAppearance?.RowStyle">
                             <div class="agenda-title">
-                                <h3 class="h6 mb-0">@entry.TutorName</h3>
-                                <span class="status-pill @StatusClass(entry.Status)">@entry.StatusLabel</span>
+                                <h3 class="h6 mb-0" title="@entry.NameAppearance?.Label">@entry.TutorName</h3>
+                                <RadzenBadge Text="@entry.StatusLabel" BadgeStyle="@StatusBadgeStyle(entry.Status)" />
                                 @if (entry.ObservationNumber is { } number) { <span class="text-secondary">Observation @number</span> }
                             </div>
                             <dl>
-                                <div><dt>Time</dt><dd>@entry.TimeLabel</dd></div>
+                                @if (!string.IsNullOrEmpty(entry.TimeLabel))
+                                {
+                                    <div><dt>Time</dt><dd>@entry.TimeLabel</dd></div>
+                                }
                                 <div><dt>Observer</dt><dd>@entry.Observer</dd></div>
                                 <div><dt>Location</dt><dd>@entry.Location</dd></div>
                                 <div><dt>Semester</dt><dd>@entry.Semester</dd></div>
@@ -158,7 +180,11 @@
                 </div>
             }
         }
-    </section>
+        </div>
+        <div class="calendar-modal-footer">
+            <RadzenButton Text="Close" ButtonStyle="ButtonStyle.Light" Click="CloseDayDialog" />
+        </div>
+    </dialog>
 </section>
 
 @code {
@@ -172,6 +198,9 @@
     private bool loading;
     private List<ObservationCalendarEntry> entries = [];
     private Dictionary<DateTime, List<ObservationCalendarEntry>> days = [];
+    private ElementReference dayDialog;
+    private IJSObjectReference? dialogModule;
+    private bool openDayDialog;
 
     private DateTime Today => Clock.GetLocalNow().Date;
     private long GridStartTicks => month.Ticks - (int)month.DayOfWeek * TimeSpan.TicksPerDay;
@@ -184,6 +213,34 @@
         selectedDate = Today;
         month = new DateTime(Today.Year, Today.Month, 1);
         await LoadEvents();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!openDayDialog) return;
+        openDayDialog = false;
+        dialogModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/ObservationCalendar.razor.js");
+        await dialogModule.InvokeVoidAsync("open", dayDialog);
+    }
+
+    private async Task CloseDayDialog()
+    {
+        if (dialogModule is not null)
+            await dialogModule.InvokeVoidAsync("close", dayDialog);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (dialogModule is null) return;
+        try
+        {
+            await dialogModule.InvokeVoidAsync("dispose", dayDialog);
+            await dialogModule.DisposeAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+            // The browser circuit may already be gone during navigation or shutdown.
+        }
     }
 
     private async Task LoadEvents()
@@ -223,6 +280,7 @@
     {
         selectedDate = day;
         selectedObservation = observationId;
+        openDayDialog = true;
     }
 
     private async Task MoveMonth(int direction)
@@ -259,6 +317,8 @@
     });
 
     private static string DayLabel(DateTime day, int count) => $"{day:D}, {count} observation{(count == 1 ? "" : "s")}. Show day details.";
+    private static string EntryCaption(ObservationCalendarEntry entry) => string.IsNullOrEmpty(entry.TimeLabel)
+        ? entry.StatusLabel : $"{entry.TimeLabel} · {entry.StatusLabel}";
     private string EventClass(ObservationCalendarEntry entry) => $"calendar-event {StatusClass(entry.Status)} {(entry.Date.Date < Today ? "past-event" : "")}";
     private static string StatusClass(ObservationStatus status) => status switch
     {
@@ -266,5 +326,12 @@
         ObservationStatus.Canceled => "canceled",
         ObservationStatus.NoShow => "no-show",
         _ => "scheduled",
+    };
+    private static BadgeStyle StatusBadgeStyle(ObservationStatus status) => status switch
+    {
+        ObservationStatus.Completed => BadgeStyle.Success,
+        ObservationStatus.Canceled => BadgeStyle.Danger,
+        ObservationStatus.NoShow => BadgeStyle.Warning,
+        _ => BadgeStyle.Info,
     };
 }

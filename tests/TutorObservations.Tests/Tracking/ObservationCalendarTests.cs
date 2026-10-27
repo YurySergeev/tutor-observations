@@ -136,6 +136,53 @@ public sealed class ObservationCalendarTests : IDisposable
         Assert.Equal(new[] { new DateTime(2026, 10, 10, 10, 0, 0), new DateTime(2026, 10, 11), new DateTime(2026, 10, 12) }, entries.Select(e => e.Date));
     }
 
+    [Fact]
+    public async Task Name_tint_uses_dated_completions_in_the_entry_semester_outside_the_visible_month()
+    {
+        await using (var db = Db())
+        {
+            var tutor = Tutor();
+            var semester = await db.Semesters.SingleAsync();
+            var oldSemester = new Semester { Name = "Spring 2026", StartDate = new(2026, 1, 1), EndDate = new(2026, 5, 1) };
+            db.Observations.AddRange(
+                new Observation { Tutor = tutor, Semester = semester, ScheduledDate = new(2026, 10, 23) },
+                new Observation { Tutor = tutor, Semester = semester, Status = ObservationStatus.Completed,
+                    ObservationNumber = 1, CompletedDate = new(2026, 9, 1) },
+                new Observation { Tutor = tutor, Semester = oldSemester, Status = ObservationStatus.Completed,
+                    ObservationNumber = 2, CompletedDate = new(2026, 3, 1) },
+                new Observation { Tutor = tutor, Semester = semester, Status = ObservationStatus.Canceled,
+                    CompletedDate = new(2026, 9, 3) },
+                new Observation { Tutor = tutor, Semester = semester, Status = ObservationStatus.Completed,
+                    ObservationNumber = 2 });
+            await db.SaveChangesAsync();
+        }
+
+        var entry = Assert.Single(await service.GetCalendarEventsAsync(new(2026, 10, 1), new(2026, 11, 1)));
+        Assert.Equal(1, entry.CompletedObservationCount);
+        Assert.Equal(TutorProgressAppearance.For(null, 1), entry.NameAppearance);
+
+        await using (var db = Db())
+        {
+            var second = await db.Observations.SingleAsync(o => o.Status == ObservationStatus.Completed &&
+                o.ObservationNumber == 2 && o.CompletedDate == null);
+            second.CompletedDate = new(2026, 9, 4);
+            await db.SaveChangesAsync();
+        }
+        var complete = Assert.Single(await service.GetCalendarEventsAsync(new(2026, 10, 1), new(2026, 11, 1)));
+        Assert.Equal(2, complete.CompletedObservationCount);
+        Assert.Equal(TutorProgressAppearance.For(null, 2), complete.NameAppearance);
+
+        await using (var db = Db())
+        {
+            var tutor = await db.Tutors.SingleAsync();
+            tutor.Status = "PA";
+            await db.SaveChangesAsync();
+        }
+        var refreshed = Assert.Single(await service.GetCalendarEventsAsync(new(2026, 10, 1), new(2026, 11, 1)));
+        Assert.Equal("PA", refreshed.TutorStatus);
+        Assert.Equal(TutorProgressAppearance.For("PA", 1), refreshed.NameAppearance);
+    }
+
     private sealed class Factory(DbContextOptions<ApplicationDbContext> options) : IDbContextFactory<ApplicationDbContext>
     {
         public ApplicationDbContext CreateDbContext() => new(options);
