@@ -499,3 +499,4 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+docs/plans/azure-demo-hosting-plan.md
