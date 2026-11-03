@@ -19,6 +19,11 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
 
     public DbSet<TaskAnswer> TaskAnswers => Set<TaskAnswer>();
 
+    // Scheduling: sessions imported from the Navigate CSV, observer free blocks, and claims.
+    public DbSet<TutoringSession> TutoringSessions => Set<TutoringSession>();
+    public DbSet<ObserverAvailability> ObserverAvailabilities => Set<ObserverAvailability>();
+    public DbSet<ObservationClaim> ObservationClaims => Set<ObservationClaim>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -27,7 +32,15 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         builder.Entity<ObservationForm>()
             .HasIndex(f => new { f.TutorId, f.ObservationNumber })
             .IsUnique();
-    }
 
-    // Add the app's other tables here (Location, Semester, task answers...).
+        builder.Entity<TutoringSession>().HasIndex(s => s.ExternalKey).IsUnique();
+        builder.Entity<TutoringSession>().HasIndex(s => s.StartsAt);
+
+        // "No double booking": only one active claim per session, and one open claim per tutor.
+        // A cancelled or no-show claim frees the session again.
+        builder.Entity<ObservationClaim>()
+            .HasIndex(c => c.TutoringSessionId).IsUnique().HasFilter("[Status] = 'Scheduled'");
+        builder.Entity<ObservationClaim>()
+            .HasIndex(c => c.TutorId).IsUnique().HasFilter("[Status] = 'Scheduled'");
+    }
 }
