@@ -10,6 +10,69 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
 {
     private DateTime Today => clock.GetLocalNow().Date;
 
+    // The visible calendar range may include historical semesters. Completed observations
+    // belong on the actual completed date, not also on their original appointment date.
+    public async Task<List<ObservationCalendarEntry>> GetCalendarEventsAsync(
+        DateTime startInclusive, DateTime endExclusive, CancellationToken ct = default)
+    {
+        if (endExclusive <= startInclusive)
+            throw new ArgumentException("The calendar range must end after it starts.", nameof(endExclusive));
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var entries = await db.Observations.AsNoTracking()
+            .Select(o => new
+            {
+                o.ObservationId, o.TutorId, o.Tutor.FirstName, o.Tutor.LastName,
+                TutorStatus = o.Tutor.Status,
+                // Progress matches the roster's numbered, dated completions for this semester,
+                // including completions outside the visible calendar month.
+                CompletedObservationCount = o.Tutor.Observations
+                    .Where(completed => completed.SemesterId == o.SemesterId &&
+                        completed.Status == ObservationStatus.Completed && completed.CompletedDate != null &&
+                        (completed.ObservationNumber == 1 || completed.ObservationNumber == 2))
+                    .Select(completed => completed.ObservationNumber).Distinct().Count(),
+                o.Status, o.ObservationNumber,
+                Date = o.Status == ObservationStatus.Completed
+                    ? o.CompletedDate ?? (o.Form != null ? o.Form.ObservedAt : null) ?? o.ScheduledDate
+                    : o.ScheduledDate,
+                ObservedAt = o.Form != null ? o.Form.ObservedAt : null,
+                FormObserver = o.Form != null ? o.Form.ObserverName : null,
+                FormLocation = o.Form != null ? o.Form.Location : null,
+                PaFirstName = o.ProgramAssistant != null ? o.ProgramAssistant.FirstName : null,
+                PaLastName = o.ProgramAssistant != null ? o.ProgramAssistant.LastName : null,
+                PaInitials = o.ProgramAssistant != null ? o.ProgramAssistant.Initials : null,
+                LocationName = o.Location != null ? o.Location.Name : null,
+                SemesterName = o.Semester != null ? o.Semester.Name : null,
+            })
+            .Where(o => o.Date != null && o.Date >= startInclusive && o.Date < endExclusive)
+            .OrderBy(o => o.Date).ThenBy(o => o.LastName).ThenBy(o => o.FirstName)
+            .ToListAsync(ct);
+
+        return entries.Select(o =>
+        {
+            var date = o.Date!.Value;
+            // Use the form's time only when it agrees with the official completion date.
+            if (o.Status == ObservationStatus.Completed && o.ObservedAt is { } observed && observed.Date == date.Date)
+                date = observed;
+
+            var paName = $"{o.PaFirstName} {o.PaLastName}".Trim();
+            var observer = o.Status == ObservationStatus.Completed && !string.IsNullOrWhiteSpace(o.FormObserver)
+                ? o.FormObserver : !string.IsNullOrWhiteSpace(paName) ? paName : o.PaInitials;
+            var location = o.Status == ObservationStatus.Completed && !string.IsNullOrWhiteSpace(o.FormLocation)
+                ? o.FormLocation : o.LocationName;
+            return new ObservationCalendarEntry(o.ObservationId, o.TutorId,
+                string.IsNullOrWhiteSpace(o.FirstName) ? o.LastName : $"{o.LastName}, {o.FirstName}",
+                date, o.Status, o.ObservationNumber,
+                string.IsNullOrWhiteSpace(observer) ? "Unassigned" : observer,
+                string.IsNullOrWhiteSpace(location) ? "Not specified" : location,
+                o.SemesterName ?? "Not specified")
+            {
+                TutorStatus = o.TutorStatus,
+                CompletedObservationCount = o.CompletedObservationCount,
+            };
+        }).OrderBy(o => o.Date).ThenBy(o => o.TutorName).ToList();
+    }
+
     // ---- Tracking grid ---------------------------------------------------------------------
 
     public async Task<List<TutorRow>> GetRowsAsync(CancellationToken ct = default)
