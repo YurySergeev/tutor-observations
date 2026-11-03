@@ -1,0 +1,129 @@
+@page "/import"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@using Microsoft.AspNetCore.Authorization
+@using TutorObservations.Web.Data
+@inject AppointmentImporter Importer
+
+<PageTitle>Import Appointments</PageTitle>
+
+<h1>Import Appointments</h1>
+<p class="text-muted">
+    Upload the Appointment report exported from Navigate (CSV). Student names, IDs and emails
+    are ignored and never saved. The file is read in memory and not stored.
+</p>
+
+<InputFile OnChange="OnFileChosen" accept=".csv" disabled="@busy" />
+
+@if (!string.IsNullOrEmpty(message))
+{
+    <div class="alert alert-info mt-3">@message</div>
+}
+
+@if (preview is not null)
+{
+    <RadzenCard class="mt-3">
+        <h4>Preview</h4>
+        <div class="d-flex gap-4 mb-2">
+            <span><b>@preview.ToAdd</b> new</span>
+            <span><b>@preview.ToUpdate</b> changed</span>
+            <span><b>@preview.ToCancel</b> to cancel</span>
+            <span><b>@preview.Unchanged</b> unchanged</span>
+        </div>
+
+        @if (preview.UnmatchedTutors.Count > 0)
+        {
+            <div class="alert alert-warning">
+                No tutor in the roster matches these usernames, so those rows were skipped:
+                <b>@string.Join(", ", preview.UnmatchedTutors)</b>
+            </div>
+        }
+
+        @foreach (var problem in preview.Problems.Take(10))
+        {
+            <div class="text-danger">@problem</div>
+        }
+        @if (preview.Problems.Count > 10)
+        {
+            <div class="text-danger">...and @(preview.Problems.Count - 10) more.</div>
+        }
+
+        @if (preview.Rows.Count > 0)
+        {
+            <table class="table table-sm mt-2">
+                <thead><tr><th>Tutor</th><th>Start</th><th>End</th><th>Course</th><th>Location</th></tr></thead>
+                <tbody>
+                @foreach (var r in preview.Rows.Take(15))
+                {
+                    <tr>
+                        <td>@r.TutorUser</td>
+                        <td>@r.StartsAt.ToString("ddd M/d h:mm tt")</td>
+                        <td>@r.EndsAt.ToString("h:mm tt")</td>
+                        <td>@r.Course</td>
+                        <td>@r.Location</td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+            @if (preview.Rows.Count > 15)
+            {
+                <div class="text-muted">Showing the first 15 of @preview.Rows.Count rows.</div>
+            }
+
+            <div class="mt-3">
+                <RadzenButton Text="Confirm import" ButtonStyle="ButtonStyle.Success"
+                              Disabled="@busy" Click="@Confirm" />
+            </div>
+        }
+    </RadzenCard>
+}
+
+@code {
+    private ImportPreview? preview;
+    private string? message;
+    private bool busy;
+
+    private async Task OnFileChosen(InputFileChangeEventArgs e)
+    {
+        message = null;
+        preview = null;
+        busy = true;
+        try
+        {
+            using var stream = e.File.OpenReadStream(maxAllowedSize: 5 * 1024 * 1024);
+            using var memory = new MemoryStream();
+            await stream.CopyToAsync(memory);   // read into memory only, nothing is written to disk
+            memory.Position = 0;
+            using var reader = new StreamReader(memory);
+            preview = await Importer.AnalyzeAsync(reader);
+        }
+        catch (Exception ex)
+        {
+            message = "Could not read the file: " + ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task Confirm()
+    {
+        if (preview is null) return;
+        busy = true;
+        try
+        {
+            var (added, updated, cancelled) = await Importer.ApplyAsync(preview);
+            message = $"Imported: {added} added, {updated} updated, {cancelled} cancelled.";
+            preview = null;
+        }
+        catch (Exception ex)
+        {
+            message = "Import failed: " + ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}
