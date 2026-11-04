@@ -7,7 +7,8 @@ namespace TutorObservations.Web.Data;
 // Runs at startup when Database:InitializeOnStartup is true:
 //  1. applies EF Core migrations,
 //  2. creates the roles,
-//  3. creates the first admin account from configuration if no admin exists yet.
+//  3. creates the first admin account from configuration if no admin exists yet,
+//  4. in Development only, creates one sign-in-ready account per role from DevAccounts.
 public static class DbInitializer
 {
     public static async Task InitializeAsync(IServiceProvider services)
@@ -15,6 +16,7 @@ public static class DbInitializer
         using var scope = services.CreateScope();
         var sp = scope.ServiceProvider;
         var config = sp.GetRequiredService<IConfiguration>();
+        var env = sp.GetRequiredService<IHostEnvironment>();
         var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DbInitializer));
 
         await using (var db = await sp.GetRequiredService<IDbContextFactory<ApplicationDbContext>>().CreateDbContextAsync())
@@ -42,6 +44,20 @@ public static class DbInitializer
         }
 
         var userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+
+        await EnsureBootstrapAdminAsync(userManager, config, logger);
+
+        // Local convenience only. Never runs outside Development, and never when the
+        // DevAccounts section is absent, which is the case for every non-dev settings file.
+        if (env.IsDevelopment())
+        {
+            await SeedDevAccountsAsync(userManager, config, logger);
+        }
+    }
+
+    private static async Task EnsureBootstrapAdminAsync(
+        UserManager<ApplicationUser> userManager, IConfiguration config, ILogger logger)
+    {
         var hasAdmin = (await userManager.GetUsersInRoleAsync(Roles.GraduateAssistant)).Count > 0
                     || (await userManager.GetUsersInRoleAsync(Roles.DepartmentHead)).Count > 0;
         if (hasAdmin)
@@ -78,5 +94,63 @@ public static class DbInitializer
 
         await userManager.AddToRoleAsync(admin, Roles.GraduateAssistant);
         logger.LogInformation("Created bootstrap admin {Email}.", email);
+    }
+
+    // One account per role so every developer has the same logins without clicking
+    // through the Users page. Configured in appsettings.Development.json.
+    private sealed class DevAccount
+    {
+        public string Email { get; init; } = "";
+        public string Name { get; init; } = "";
+        public string Role { get; init; } = "";
+    }
+
+    private static async Task SeedDevAccountsAsync(
+        UserManager<ApplicationUser> userManager, IConfiguration config, ILogger logger)
+    {
+        var password = config["DevAccounts:Password"];
+        var accounts = config.GetSection("DevAccounts:Users").Get<DevAccount[]>();
+        if (string.IsNullOrWhiteSpace(password) || accounts is null || accounts.Length == 0)
+        {
+            return;
+        }
+
+        foreach (var account in accounts)
+        {
+            if (string.IsNullOrWhiteSpace(account.Email) || !Roles.All.Contains(account.Role))
+            {
+                logger.LogWarning(
+                    "Skipped dev account {Email}: the email is blank or {Role} is not a known role.",
+                    account.Email, account.Role);
+                continue;
+            }
+
+            var user = await userManager.FindByEmailAsync(account.Email);
+            if (user is null)
+            {
+                user = new ApplicationUser
+                {
+                    UserName = account.Email,
+                    Email = account.Email,
+                    EmailConfirmed = true,
+                    DisplayName = string.IsNullOrWhiteSpace(account.Name) ? account.Email : account.Name,
+                };
+
+                var created = await userManager.CreateAsync(user, password);
+                if (!created.Succeeded)
+                {
+                    logger.LogError("Could not create dev account {Email}: {Errors}",
+                        account.Email, string.Join("; ", created.Errors.Select(e => e.Description)));
+                    continue;
+                }
+
+                logger.LogInformation("Created dev account {Email} as {Role}.", account.Email, account.Role);
+            }
+
+            if (!await userManager.IsInRoleAsync(user, account.Role))
+            {
+                await userManager.AddToRoleAsync(user, account.Role);
+            }
+        }
     }
 }
