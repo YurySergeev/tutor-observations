@@ -1,0 +1,114 @@
+using Microsoft.EntityFrameworkCore;
+using TutorObservations.Web.Data.Tracking;
+
+namespace TutorObservations.Web.Data.Scheduling;
+
+public sealed record SchedulingResult(bool Success, string? Error);
+
+// The only thing that writes scheduling state. Every decision comes from SchedulingRules;
+// this adds the database reads the rules need and settles races with the filtered unique indexes.
+public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
+{
+    public async Task<SchedulingResult> ClaimAsync(int sessionId, int programAssistantId, DateTime now)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+
+        var session = await db.TutoringSessions.FirstOrDefaultAsync(s => s.Id == sessionId);
+        if (session is null)
+        {
+            return new SchedulingResult(false, "That appointment no longer exists.");
+        }
+
+        var tutorRow = await BuildTutorRowAsync(db, session.TutorId);
+        if (tutorRow is null)
+        {
+            return new SchedulingResult(false, "That tutor is not on the roster.");
+        }
+
+        var booked = await db.Observations
+            .Where(o => o.ProgramAssistantId == programAssistantId
+                     && o.Status == ObservationStatus.Scheduled
+                     && o.TutoringSession != null)
+            .Select(o => new { o.TutoringSession!.StartsAt, o.TutoringSession!.EndsAt })
+            .ToListAsync();
+
+        var decision = SchedulingRules.CanClaim(
+            new SessionFacts(session.Id, session.StartsAt, session.EndsAt, session.Status),
+            tutorRow,
+            new ObserverFacts(programAssistantId, booked.Select(b => (b.StartsAt, b.EndsAt)).ToList()),
+            tutorHasLiveObservation: await db.Observations.AnyAsync(o =>
+                o.TutorId == session.TutorId
+                && o.Status == ObservationStatus.Scheduled
+                && o.TutoringSessionId != null),
+            sessionHasLiveObservation: await db.Observations.AnyAsync(o =>
+                o.TutoringSessionId == sessionId
+                && o.Status == ObservationStatus.Scheduled),
+            now);
+
+        if (!decision.Allowed)
+        {
+            return new SchedulingResult(false, decision.Reason);
+        }
+
+        db.Observations.Add(new Observation
+        {
+            TutorId = session.TutorId,
+            ProgramAssistantId = programAssistantId,
+            TutoringSessionId = session.Id,
+            SemesterId = await SemesterForAsync(db, session.StartsAt),
+            ScheduledDate = session.StartsAt,
+            ObservationNumber = decision.ObservationNumber,
+            Status = ObservationStatus.Scheduled,
+        });
+
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateException)
+        {
+            // A filtered unique index rejected it: someone claimed this appointment or tutor first.
+            return new SchedulingResult(false, "Someone just claimed this appointment.");
+        }
+
+        return new SchedulingResult(true, null);
+    }
+
+    // TrackingService scopes every query by semester, so a claim with no SemesterId is invisible to
+    // the grid and to the two-per-semester count. Resolved from the session's own date rather than
+    // today, which matters for an appointment booked across a semester boundary.
+    private static async Task<int?> SemesterForAsync(ApplicationDbContext db, DateTime date)
+    {
+        var semesters = await db.Semesters.AsNoTracking().OrderByDescending(s => s.StartDate).ToListAsync();
+        return (semesters.FirstOrDefault(s => s.StartDate <= date && date <= s.EndDate)
+                ?? semesters.FirstOrDefault(s => s.StartDate <= date)
+                ?? semesters.FirstOrDefault())?.SemesterId;
+    }
+
+    // The rules work on the same TutorRow the tracking grid uses, so both count observations
+    // the same way: completed only, numbered 1 and 2.
+    private static async Task<TutorRow?> BuildTutorRowAsync(ApplicationDbContext db, int tutorId)
+    {
+        var tutor = await db.Tutors.AsNoTracking().FirstOrDefaultAsync(t => t.TutorId == tutorId);
+        if (tutor is null)
+        {
+            return null;
+        }
+
+        var completed = await db.Observations.AsNoTracking()
+            .Where(o => o.TutorId == tutorId && o.Status == ObservationStatus.Completed)
+            .Select(o => new { o.ObservationNumber, o.CompletedDate })
+            .ToListAsync();
+
+        return new TutorRow
+        {
+            Id = tutor.TutorId,
+            LastName = tutor.LastName,
+            FirstName = tutor.FirstName,
+            User = tutor.User,
+            Status = tutor.Status,
+            Observ1 = completed.FirstOrDefault(c => c.ObservationNumber == 1)?.CompletedDate,
+            Observ2 = completed.FirstOrDefault(c => c.ObservationNumber == 2)?.CompletedDate,
+        };
+    }
+}
