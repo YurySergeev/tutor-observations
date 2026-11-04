@@ -20,6 +20,11 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
 
     public DbSet<TaskAnswer> TaskAnswers => Set<TaskAnswer>();
 
+    // Scheduling: sessions imported from the Navigate CSV, observer free blocks, and claims.
+    public DbSet<TutoringSession> TutoringSessions => Set<TutoringSession>();
+    public DbSet<ObserverAvailability> ObserverAvailabilities => Set<ObserverAvailability>();
+    public DbSet<ObservationClaim> ObservationClaims => Set<ObservationClaim>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -64,5 +69,12 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             .OnDelete(DeleteBehavior.Cascade);
         builder.Entity<EvalScore>()
             .HasIndex(s => new { s.ObservationFormId, s.Category }).IsUnique();
+
+        builder.Entity<TutoringSession>().HasIndex(s => s.ExternalKey).IsUnique();
+        builder.Entity<TutoringSession>().HasIndex(s => s.StartsAt);
+        builder.Entity<ObservationClaim>()
+            .HasIndex(c => c.TutoringSessionId).IsUnique().HasFilter("[Status] = 'Scheduled'");
+        builder.Entity<ObservationClaim>()
+            .HasIndex(c => new { c.TutorId, c.ObservationNumber }).IsUnique().HasFilter("[Status] = 'Scheduled'");
     }
 }
