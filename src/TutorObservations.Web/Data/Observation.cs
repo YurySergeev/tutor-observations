@@ -21,6 +21,11 @@ public class Observation
     public int? SemesterId { get; set; }
     public Semester? Semester { get; set; }
 
+    // The imported appointment this observation covers. Null for history loaded from the old
+    // workbook, which had no appointments. The scheduler always sets it.
+    public int? TutoringSessionId { get; set; }
+    public TutoringSession? TutoringSession { get; set; }
+
     // Which of the tutor's two observations this is (1 or 2). Set when the observation is completed
     // or when its form is started; null for canceled, no-show and not-yet-assigned attempts.
     public int? ObservationNumber { get; set; }

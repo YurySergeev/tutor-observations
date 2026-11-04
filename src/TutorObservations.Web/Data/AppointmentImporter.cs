@@ -161,21 +161,24 @@ public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory
 
         foreach (var s in plan.Cancel)
         {
-            s.Status = SessionStatus.Cancelled;
+            s.Status = SessionStatus.Canceled;
             s.LastImportedAt = now;
         }
 
-        // A claim on a session that disappeared from Navigate is released too.
+        // An observation booked on a session that disappeared from Navigate is released too.
         var cancelledIds = plan.Cancel.Select(s => s.Id).ToList();
         if (cancelledIds.Count > 0)
         {
-            var claims = await db.ObservationClaims
-                .Where(c => cancelledIds.Contains(c.TutoringSessionId) && c.Status == ClaimStatus.Scheduled)
+            var affected = await db.Observations
+                .Where(o => o.TutoringSessionId != null
+                         && cancelledIds.Contains(o.TutoringSessionId.Value)
+                         && o.Status == ObservationStatus.Scheduled)
                 .ToListAsync();
-            foreach (var c in claims)
+            foreach (var observation in affected)
             {
-                c.Status = ClaimStatus.Cancelled;
-                c.CancelReason = "Session no longer in the Navigate export";
+                observation.Status = ObservationStatus.Canceled;
+                observation.ObservationNumber = null;
+                observation.Notes = "Appointment removed from the Navigate export.";
             }
         }
 

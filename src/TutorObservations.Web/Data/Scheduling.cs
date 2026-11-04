@@ -22,44 +22,22 @@ public class TutoringSession
     public DateTime LastImportedAt { get; set; } = DateTime.UtcNow;
 }
 
-// Weekly free block for a PA or GA.
+// Weekly free block for an observer (PA, GA or Dept Head).
+// Keyed by ProgramAssistantId so observers are identified the same way everywhere.
 public class ObserverAvailability
 {
     public int Id { get; set; }
-    public string ObserverId { get; set; } = "";    // Identity user id
+    public int ProgramAssistantId { get; set; }
+    public ProgramAssistant ProgramAssistant { get; set; } = null!;
     public DayOfWeek Day { get; set; }
     public TimeOnly StartTime { get; set; }
     public TimeOnly EndTime { get; set; }
 }
 
-// An observer claims a session to observe. Hidden from tutors.
-public class ObservationClaim
-{
-    public int Id { get; set; }
-    public int TutoringSessionId { get; set; }
-    public int TutorId { get; set; }
-    public string ObserverId { get; set; } = "";
-    public string ObserverName { get; set; } = "";
-    public int ObservationNumber { get; set; }      // 1 or 2
-
-    [MaxLength(20)]
-    public string Status { get; set; } = ClaimStatus.Scheduled;
-    public string? CancelReason { get; set; }
-
-    public int? ObservationFormId { get; set; }     // set when the form is started
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-}
-
+// Claiming a session creates an Observation with Status = Scheduled and TutoringSessionId set.
+// There is no separate claim table: see docs/plans/observation-scheduling-plan.md.
 public static class SessionStatus
 {
     public const string Scheduled = "Scheduled";
-    public const string Cancelled = "Cancelled";
-}
-
-public static class ClaimStatus
-{
-    public const string Scheduled = "Scheduled";
-    public const string Completed = "Completed";
-    public const string Cancelled = "Cancelled";
-    public const string NoShow    = "NoShow";
+    public const string Canceled = "Canceled";
 }
