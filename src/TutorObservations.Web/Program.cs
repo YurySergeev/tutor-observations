@@ -7,6 +7,7 @@ using TutorObservations.Web.Components;
 using TutorObservations.Web.Components.Account;
 using TutorObservations.Web.Data;
 using TutorObservations.Web.Data.Import;
+using TutorObservations.Web.Data.Reports;
 
 // "dotnet run -- import <workbook.xlsx> ..." loads the ASC Excel workbook instead of starting the web server.
 var importArgs = args.Length > 0 && args[0] == ImportCommand.Name ? args[1..] : null;
@@ -76,6 +77,7 @@ builder.Services.AddScoped<TutorObservations.Web.Data.Tracking.TrackingService>(
 builder.Services.AddScoped<TutorObservations.Web.Data.AppointmentImporter>();
 builder.Services.AddScoped<TutorObservations.Web.Data.Scheduling.SchedulingService>();
 builder.Services.AddScoped<TutorObservations.Web.Data.Scheduling.AvailabilityService>();
+builder.Services.AddScoped<TutorObservations.Web.Data.Reports.ReportService>();
 
 if (!builder.Environment.IsDevelopment())
 {
@@ -133,6 +135,7 @@ app.MapRazorComponents<App>()
 
 // Add additional endpoints required by the Identity /Account Razor components.
 app.MapAdditionalIdentityEndpoints();
+app.MapReportEndpoints();
 
 app.Run();
 
