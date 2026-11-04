@@ -1,0 +1,330 @@
+@page "/my-schedule"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = Roles.Staff)]
+
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authorization
+@using TutorObservations.Web.Data
+@using TutorObservations.Web.Data.Scheduling
+@inject SchedulingService Scheduling
+@inject AvailabilityService Availability
+@inject TimeProvider Clock
+@inject AuthenticationStateProvider AuthState
+
+<PageTitle>My Schedule</PageTitle>
+
+<style>
+    .mine { width: 100%; border-collapse: collapse; font-size: .92rem; }
+    .mine th, .mine td { border-bottom: 1px solid #dee2e6; padding: 9px 10px; text-align: left; vertical-align: top; }
+    .mine th { background: #f1f3f5; font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; color: #495057; }
+    .mine tr.overdue { background: #fff3bf; }
+    .done td { color: #6c757d; }
+</style>
+
+<h1>My Schedule</h1>
+<p class="text-secondary" style="max-width:62ch">
+    The observations you have claimed. Cancel any of them at any time &mdash; the appointment goes
+    back on <a href="observe">Find a Session</a> for someone else to pick up.
+</p>
+
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="alert alert-danger" role="alert">@errorMessage</div>
+}
+@if (!string.IsNullOrEmpty(statusMessage))
+{
+    <div class="alert alert-success" role="status">@statusMessage</div>
+}
+
+<h2 class="h5 mt-4">Scheduled</h2>
+
+@if (rows is null)
+{
+    <p><em>Loading&hellip;</em></p>
+}
+else if (Scheduled.Count == 0)
+{
+    <p class="text-secondary">
+        Nothing claimed. Pick something up on <a href="observe">Find a Session</a>.
+    </p>
+}
+else
+{
+    <table class="mine">
+        <thead>
+            <tr>
+                <th scope="col">When</th>
+                <th scope="col">Tutor</th>
+                <th scope="col">Course</th>
+                <th scope="col">Location</th>
+                <th scope="col">Obs.</th>
+                <th scope="col"></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var row in Scheduled)
+            {
+                <tr class="@(row.IsOverdue ? "overdue" : "")">
+                    <td>
+                        @(row.StartsAt?.ToString("ddd d MMM, h:mm tt") ?? "—")
+                        @if (row.IsOverdue)
+                        {
+                            <div class="small text-danger">Past due &mdash; close it out</div>
+                        }
+                    </td>
+                    <td>@row.TutorName</td>
+                    <td>@(row.Course ?? "—")</td>
+                    <td>@(row.Location ?? "—")</td>
+                    <td>@(row.ObservationNumber?.ToString() ?? "—")</td>
+                    <td class="text-end">
+                        @if (cancellingId == row.ObservationId)
+                        {
+                            <div class="d-flex gap-2 justify-content-end align-items-start flex-wrap">
+                                <input class="form-control form-control-sm" style="max-width:17rem"
+                                       placeholder="Why are you cancelling?" @bind="cancelReason"
+                                       aria-label="Reason for cancelling" />
+                                <button type="button" class="btn btn-sm btn-danger" disabled="@busy"
+                                        @onclick="() => ConfirmCancelAsync(row)">Cancel it</button>
+                                <button type="button" class="btn btn-sm btn-link" disabled="@busy"
+                                        @onclick="StopCancelling">Never mind</button>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="d-inline-flex gap-1 flex-wrap">
+                                <button type="button" class="btn btn-sm btn-success" disabled="@busy"
+                                        @onclick="() => CompleteAsync(row)">Completed</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@busy"
+                                        @onclick="() => NoShowAsync(row)">No-show</button>
+                                <button type="button" class="btn btn-sm btn-outline-danger" disabled="@busy"
+                                        @onclick="() => StartCancelling(row)">Cancel</button>
+                            </div>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<h2 class="h5 mt-5">Finished</h2>
+
+@if (rows is not null && Finished.Count == 0)
+{
+    <p class="text-secondary">Nothing finished yet this semester.</p>
+}
+else if (rows is not null)
+{
+    <table class="mine">
+        <thead>
+            <tr>
+                <th scope="col">When</th>
+                <th scope="col">Tutor</th>
+                <th scope="col">Outcome</th>
+                <th scope="col">Obs.</th>
+                <th scope="col">Note</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var row in Finished)
+            {
+                <tr class="done">
+                    <td>@((row.CompletedDate ?? row.StartsAt)?.ToString("ddd d MMM") ?? "—")</td>
+                    <td>@row.TutorName</td>
+                    <td>@Outcome(row.Status)</td>
+                    <td>@(row.ObservationNumber?.ToString() ?? "—")</td>
+                    <td>@(row.Notes ?? "")</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<h2 class="h5 mt-5">My availability</h2>
+<p class="text-secondary" style="max-width:62ch">
+    The hours you are usually free to observe. Find a Session and the calendar use these to flag
+    appointments that do not suit you. They never stop you claiming anything &mdash; leave this empty
+    and you simply get no warnings.
+</p>
+
+<div class="row g-2 align-items-end mb-3" style="max-width:48rem">
+    <div class="col-sm-3">
+        <label for="day" class="form-label">Day</label>
+        <select id="day" class="form-select" @bind="newDay">
+            @foreach (var day in Days)
+            {
+                <option value="@day">@day</option>
+            }
+        </select>
+    </div>
+    <div class="col-sm-3">
+        <label for="start" class="form-label">From</label>
+        <input id="start" type="time" class="form-control" @bind="newStart" />
+    </div>
+    <div class="col-sm-3">
+        <label for="end" class="form-label">To</label>
+        <input id="end" type="time" class="form-control" @bind="newEnd" />
+    </div>
+    <div class="col-sm-3">
+        <button type="button" class="btn btn-primary w-100" @onclick="AddBlockAsync">Add block</button>
+    </div>
+</div>
+
+@if (blocks is { Count: 0 })
+{
+    <p class="text-secondary">No blocks yet.</p>
+}
+else if (blocks is not null)
+{
+    <table class="table table-sm align-middle" style="max-width:36rem;">
+        <thead>
+            <tr><th scope="col">Day</th><th scope="col">From</th><th scope="col">To</th><th scope="col"></th></tr>
+        </thead>
+        <tbody>
+            @foreach (var block in blocks)
+            {
+                <tr>
+                    <td>@block.Day</td>
+                    <td>@block.StartTime.ToString("h:mm tt")</td>
+                    <td>@block.EndTime.ToString("h:mm tt")</td>
+                    <td class="text-end">
+                        <button type="button" class="btn btn-sm btn-outline-danger"
+                                @onclick="() => RemoveBlockAsync(block.Id)">Remove</button>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    // Sunday to Friday, matching the Calendar tab of the ASC workbook.
+    private static readonly DayOfWeek[] Days =
+    [
+        DayOfWeek.Sunday, DayOfWeek.Monday, DayOfWeek.Tuesday,
+        DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday,
+    ];
+
+    private List<MyObservationRow>? rows;
+    private List<ObserverAvailability>? blocks;
+    private int observerId;
+    private bool busy;
+    private string? errorMessage;
+    private string? statusMessage;
+
+    private int? cancellingId;
+    private string cancelReason = "";
+
+    private DayOfWeek newDay = DayOfWeek.Monday;
+    private TimeOnly newStart = new(9, 0);
+    private TimeOnly newEnd = new(12, 0);
+
+    private DateTime Now => Clock.GetLocalNow().DateTime;
+    private List<MyObservationRow> Scheduled => rows!.Where(r => r.Status == ObservationStatus.Scheduled).ToList();
+    private List<MyObservationRow> Finished => rows!.Where(r => r.Status != ObservationStatus.Scheduled).ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        observerId = await Scheduling.GetOrCreateObserverIdAsync(
+            auth.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "",
+            auth.User.Identity?.Name ?? "");
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        rows = await Scheduling.ListMineAsync(observerId, Now);
+        blocks = await Availability.ListAsync(observerId);
+    }
+
+    private static string Outcome(ObservationStatus status) => status switch
+    {
+        ObservationStatus.Completed => "Completed",
+        ObservationStatus.Canceled => "Cancelled",
+        ObservationStatus.NoShow => "No-show",
+        _ => status.ToString(),
+    };
+
+    private void StartCancelling(MyObservationRow row)
+    {
+        errorMessage = statusMessage = null;
+        cancellingId = row.ObservationId;
+        cancelReason = "";
+    }
+
+    private void StopCancelling()
+    {
+        cancellingId = null;
+        cancelReason = "";
+    }
+
+    private async Task ConfirmCancelAsync(MyObservationRow row)
+    {
+        await RunAsync(
+            () => Scheduling.CancelAsync(row.ObservationId, cancelReason, Now),
+            $"Cancelled {row.TutorName}. The appointment is free again.");
+
+        // Leave the box open when it was refused, so the reason can be typed without starting over.
+        if (errorMessage is null)
+        {
+            StopCancelling();
+        }
+    }
+
+    private Task CompleteAsync(MyObservationRow row) => RunAsync(
+        () => Scheduling.CompleteAsync(row.ObservationId, Now),
+        $"Marked {row.TutorName} observed.");
+
+    private Task NoShowAsync(MyObservationRow row) => RunAsync(
+        () => Scheduling.MarkNoShowAsync(row.ObservationId, Now),
+        $"Marked {row.TutorName} a no-show.");
+
+    private async Task RunAsync(Func<Task<SchedulingResult>> action, string success)
+    {
+        errorMessage = statusMessage = null;
+        busy = true;
+        try
+        {
+            var result = await action();
+            if (result.Success)
+            {
+                statusMessage = success;
+            }
+            else
+            {
+                errorMessage = result.Error;
+            }
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task AddBlockAsync()
+    {
+        errorMessage = statusMessage = null;
+
+        var result = await Availability.AddAsync(observerId, newDay, newStart, newEnd);
+        if (!result.Success)
+        {
+            errorMessage = result.Error;
+            return;
+        }
+
+        statusMessage = $"Added {newDay} {newStart:h:mm tt} to {newEnd:h:mm tt}.";
+        await LoadAsync();
+    }
+
+    private async Task RemoveBlockAsync(int id)
+    {
+        errorMessage = statusMessage = null;
+        await Availability.RemoveAsync(id);
+        statusMessage = "Block removed.";
+        await LoadAsync();
+    }
+}

@@ -50,6 +50,12 @@ public class SchedulingServiceTests : IDisposable
         db.SaveChanges();
     }
 
+    private int ClaimedObservationId()
+    {
+        using var db = factory.CreateDbContext();
+        return db.Observations.Single(o => o.Status == ObservationStatus.Scheduled).ObservationId;
+    }
+
     [Fact]
     public async Task Claiming_creates_a_scheduled_observation_linked_to_the_session()
     {
@@ -96,7 +102,7 @@ public class SchedulingServiceTests : IDisposable
     {
         await service.ClaimAsync(10, 5, Now);
 
-        var cancelled = await service.CancelAsync(sessionId: 10, reason: "Double booked", now: Now);
+        var cancelled = await service.CancelAsync(ClaimedObservationId(), reason: "Double booked", now: Now);
         Assert.True(cancelled.Success);
 
         var reclaimed = await service.ClaimAsync(10, 5, Now);
@@ -108,7 +114,7 @@ public class SchedulingServiceTests : IDisposable
     {
         await service.ClaimAsync(10, 5, Now);
 
-        var result = await service.CancelAsync(sessionId: 10, reason: "   ", now: Now);
+        var result = await service.CancelAsync(ClaimedObservationId(), reason: "   ", now: Now);
 
         Assert.False(result.Success);
     }
@@ -118,7 +124,7 @@ public class SchedulingServiceTests : IDisposable
     {
         await service.ClaimAsync(10, 5, Now);
 
-        var marked = await service.MarkNoShowAsync(sessionId: 10, now: Now.AddDays(3).AddHours(1));
+        var marked = await service.MarkNoShowAsync(ClaimedObservationId(), now: Now.AddDays(3).AddHours(1));
         Assert.True(marked.Success);
 
         await using var db = factory.CreateDbContext();
@@ -134,7 +140,7 @@ public class SchedulingServiceTests : IDisposable
         await service.ClaimAsync(10, 5, Now);
         var when = Now.AddDays(3).AddHours(1);
 
-        var completed = await service.CompleteAsync(sessionId: 10, now: when);
+        var completed = await service.CompleteAsync(ClaimedObservationId(), now: when);
 
         Assert.True(completed.Success);
         await using var db = factory.CreateDbContext();
@@ -149,16 +155,16 @@ public class SchedulingServiceTests : IDisposable
     {
         await service.ClaimAsync(10, 5, Now);
 
-        var tooEarly = await service.CompleteAsync(sessionId: 10, now: Now);
+        var tooEarly = await service.CompleteAsync(ClaimedObservationId(), now: Now);
 
         Assert.False(tooEarly.Success);
         Assert.Contains("has not started", tooEarly.Error);
     }
 
     [Fact]
-    public async Task Closing_an_appointment_nobody_claimed_is_refused()
+    public async Task Closing_an_observation_that_does_not_exist_is_refused()
     {
-        var result = await service.CancelAsync(sessionId: 10, reason: "Nothing to cancel", now: Now);
+        var result = await service.CancelAsync(observationId: 999, reason: "Nothing to cancel", now: Now);
 
         Assert.False(result.Success);
     }
@@ -237,6 +243,83 @@ public class SchedulingServiceTests : IDisposable
         var created = await db.ProgramAssistants.SingleAsync(p => p.ProgramAssistantId == id);
         Assert.Equal("JB", created.Initials);
         Assert.Equal("Jordan", created.FirstName);
+    }
+
+    [Fact]
+    public async Task My_schedule_lists_scheduled_work_first_then_finished()
+    {
+        await service.ClaimAsync(10, 5, Now);
+
+        // A finished observation from the old workbook: no appointment behind it.
+        await using (var db = factory.CreateDbContext())
+        {
+            db.Tutors.Add(new Tutor { TutorId = 2, LastName = "Older", FirstName = "Entry", User = "oentry" });
+            db.Observations.Add(new Observation
+            {
+                TutorId = 2, ProgramAssistantId = 5, SemesterId = 1,
+                ObservationNumber = 1, Status = ObservationStatus.Completed,
+                ScheduledDate = Now.AddDays(-20), CompletedDate = Now.AddDays(-20),
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var mine = await service.ListMineAsync(5, Now);
+
+        Assert.Equal(2, mine.Count);
+        Assert.Equal(ObservationStatus.Scheduled, mine[0].Status);
+        Assert.Equal("Tutor, Test", mine[0].TutorName);
+        Assert.Equal(ObservationStatus.Completed, mine[1].Status);
+        Assert.Equal("Older, Entry", mine[1].TutorName);
+    }
+
+    [Fact]
+    public async Task My_schedule_shows_nobody_elses_work()
+    {
+        AddObserver(6, "SS");
+        await service.ClaimAsync(10, 6, Now);
+
+        Assert.Empty(await service.ListMineAsync(5, Now));
+        Assert.Single(await service.ListMineAsync(6, Now));
+    }
+
+    [Fact]
+    public async Task A_scheduled_observation_whose_time_has_passed_is_overdue()
+    {
+        await service.ClaimAsync(10, 5, Now);
+
+        var before = await service.ListMineAsync(5, Now);
+        Assert.False(before[0].IsOverdue);
+
+        // The appointment is on day 3; look again a week later.
+        var after = await service.ListMineAsync(5, Now.AddDays(7));
+        Assert.True(after[0].IsOverdue);
+    }
+
+    [Fact]
+    public async Task An_observation_with_no_appointment_can_still_be_cancelled()
+    {
+        int id;
+        await using (var db = factory.CreateDbContext())
+        {
+            db.Tutors.Add(new Tutor { TutorId = 3, LastName = "Paper", FirstName = "Only", User = "ponly" });
+            var observation = new Observation
+            {
+                TutorId = 3, ProgramAssistantId = 5, SemesterId = 1,
+                ObservationNumber = 1, Status = ObservationStatus.Scheduled,
+                ScheduledDate = Now.AddDays(2),
+            };
+            db.Observations.Add(observation);
+            await db.SaveChangesAsync();
+            id = observation.ObservationId;
+        }
+
+        var result = await service.CancelAsync(id, "Tutor left the programme", Now);
+
+        Assert.True(result.Success);
+        await using var check = factory.CreateDbContext();
+        var cancelled = await check.Observations.SingleAsync(o => o.ObservationId == id);
+        Assert.Equal(ObservationStatus.Canceled, cancelled.Status);
+        Assert.Equal("Tutor left the programme", cancelled.Notes);
     }
 
     [Fact]

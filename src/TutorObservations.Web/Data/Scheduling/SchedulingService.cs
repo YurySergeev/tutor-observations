@@ -5,6 +5,20 @@ namespace TutorObservations.Web.Data.Scheduling;
 
 public sealed record SchedulingResult(bool Success, string? Error);
 
+// One of the signed-in observer's own observations, as My Schedule shows it.
+public sealed record MyObservationRow(
+    int ObservationId,
+    string TutorName,
+    DateTime? StartsAt,
+    DateTime? EndsAt,
+    string? Course,
+    string? Location,
+    int? ObservationNumber,
+    ObservationStatus Status,
+    DateTime? CompletedDate,
+    string? Notes,
+    bool IsOverdue);
+
 // One appointment as the scheduling board shows it, already judged for the signed-in observer.
 public sealed record SessionRow(
     int SessionId,
@@ -296,35 +310,79 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
         return new SchedulingResult(true, null);
     }
 
-    public Task<SchedulingResult> CancelAsync(int sessionId, string reason, DateTime now) =>
-        CloseAsync(sessionId, ObservationStatus.Canceled, reason, now, requireStarted: false);
+    // Everything this observer owns, scheduled first and then finished work, most recent first.
+    // Includes observations loaded from the old workbook, which have no appointment behind them.
+    public async Task<List<MyObservationRow>> ListMineAsync(int observerId, DateTime now)
+    {
+        await using var db = await factory.CreateDbContextAsync();
 
-    public Task<SchedulingResult> MarkNoShowAsync(int sessionId, DateTime now) =>
-        CloseAsync(sessionId, ObservationStatus.NoShow, null, now, requireStarted: true);
+        var mine = await db.Observations.AsNoTracking()
+            .Where(o => o.ProgramAssistantId == observerId)
+            .Include(o => o.Tutor)
+            .Include(o => o.Location)
+            .Include(o => o.TutoringSession)
+            .ToListAsync();
 
-    public Task<SchedulingResult> CompleteAsync(int sessionId, DateTime now) =>
-        CloseAsync(sessionId, ObservationStatus.Completed, null, now, requireStarted: true);
+        return mine
+            .Select(o =>
+            {
+                var startsAt = o.TutoringSession?.StartsAt ?? o.ScheduledDate;
+                return new MyObservationRow(
+                    ObservationId: o.ObservationId,
+                    TutorName: o.Tutor.TutorName,
+                    StartsAt: startsAt,
+                    EndsAt: o.TutoringSession?.EndsAt,
+                    Course: o.TutoringSession?.Course,
+                    Location: o.Location?.Name ?? o.TutoringSession?.Location,
+                    ObservationNumber: o.ObservationNumber,
+                    Status: o.Status,
+                    CompletedDate: o.CompletedDate,
+                    Notes: o.Notes,
+                    IsOverdue: o.Status == ObservationStatus.Scheduled
+                               && (o.TutoringSession?.EndsAt ?? startsAt) is { } ends
+                               && ends < now);
+            })
+            // Scheduled soonest-first so the next thing to do is at the top; finished newest-first.
+            .OrderBy(r => r.Status == ObservationStatus.Scheduled ? 0 : 1)
+            .ThenBy(r => r.Status == ObservationStatus.Scheduled ? r.StartsAt : DateTime.MaxValue)
+            .ThenByDescending(r => r.CompletedDate ?? r.StartsAt)
+            .ToList();
+    }
+
+    // Keyed on the observation rather than the appointment, because observations loaded from the old
+    // workbook have no appointment behind them and must still be closeable.
+    public Task<SchedulingResult> CancelAsync(int observationId, string reason, DateTime now) =>
+        CloseAsync(observationId, ObservationStatus.Canceled, reason, now, requireStarted: false);
+
+    public Task<SchedulingResult> MarkNoShowAsync(int observationId, DateTime now) =>
+        CloseAsync(observationId, ObservationStatus.NoShow, null, now, requireStarted: true);
+
+    public Task<SchedulingResult> CompleteAsync(int observationId, DateTime now) =>
+        CloseAsync(observationId, ObservationStatus.Completed, null, now, requireStarted: true);
 
     // All three end states are terminal. Cancel and no-show hand the observation number back, so
     // the next claim on that tutor picks it up again; only a completed observation keeps one.
     private async Task<SchedulingResult> CloseAsync(
-        int sessionId, ObservationStatus target, string? reason, DateTime now, bool requireStarted)
+        int observationId, ObservationStatus target, string? reason, DateTime now, bool requireStarted)
     {
         await using var db = await factory.CreateDbContextAsync();
 
         var observation = await db.Observations
             .Include(o => o.TutoringSession)
-            .FirstOrDefaultAsync(o => o.TutoringSessionId == sessionId && o.Status == ObservationStatus.Scheduled);
+            .FirstOrDefaultAsync(o => o.ObservationId == observationId && o.Status == ObservationStatus.Scheduled);
 
         if (observation is null)
         {
-            return new SchedulingResult(false, "There is no scheduled observation on this appointment.");
+            return new SchedulingResult(false, "That observation is no longer scheduled.");
         }
         if (target == ObservationStatus.Canceled && string.IsNullOrWhiteSpace(reason))
         {
             return new SchedulingResult(false, "Give a reason for cancelling.");
         }
-        if (requireStarted && observation.TutoringSession is { } session && now < session.StartsAt)
+
+        // Workbook history has no appointment, so fall back to the date recorded on the observation.
+        var startsAt = observation.TutoringSession?.StartsAt ?? observation.ScheduledDate;
+        if (requireStarted && startsAt is { } start && now < start)
         {
             return new SchedulingResult(false, "This appointment has not started yet.");
         }

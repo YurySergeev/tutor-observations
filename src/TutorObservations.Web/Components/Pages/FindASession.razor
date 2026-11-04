@@ -25,7 +25,7 @@
 
 <h1>Find a Session</h1>
 <p class="text-secondary">
-    Imported appointments for the week. Claim one to observe it, then close it out afterwards.
+    Imported appointments for the week. Claim one to observe it; manage what you have claimed on My Schedule.
 </p>
 
 @if (!string.IsNullOrEmpty(errorMessage))
@@ -45,7 +45,6 @@
 
     <select class="form-select form-select-sm ms-auto" style="width:auto" @bind="filter" @bind:after="Refresh">
         <option value="@FilterClaimable">Claimable</option>
-        <option value="@FilterMine">Mine</option>
         <option value="@FilterAll">All</option>
     </select>
 </div>
@@ -99,14 +98,7 @@ else
                         <td class="text-end">
                             @if (row.IsMine)
                             {
-                                <div class="d-inline-flex gap-1 flex-wrap">
-                                    <button type="button" class="btn btn-sm btn-success"
-                                            @onclick="() => CompleteAsync(row)">Completed</button>
-                                    <button type="button" class="btn btn-sm btn-outline-secondary"
-                                            @onclick="() => NoShowAsync(row)">No-show</button>
-                                    <button type="button" class="btn btn-sm btn-outline-danger"
-                                            @onclick="() => CancelAsync(row)">Cancel</button>
-                                </div>
+                                <a class="btn btn-sm btn-outline-secondary" href="my-schedule">Yours &mdash; manage</a>
                             }
                             else if (row.Claimable)
                             {
@@ -137,7 +129,6 @@ else
 
 @code {
     private const string FilterClaimable = "Claimable";
-    private const string FilterMine = "Mine";
     private const string FilterAll = "All";
 
     private List<SessionRow>? rows;
@@ -188,7 +179,6 @@ else
     private void ApplyFilter() => visible = filter switch
     {
         FilterClaimable => rows!.Where(r => r.Claimable).ToList(),
-        FilterMine => rows!.Where(r => r.IsMine).ToList(),
         _ => rows!,
     };
 
@@ -211,27 +201,8 @@ else
         await Refresh();
     }
 
-    private async Task CompleteAsync(SessionRow row)
-    {
-        errorMessage = statusMessage = null;
-        Report(await Scheduling.CompleteAsync(row.SessionId, Now), $"Marked {row.TutorName} observed.");
-        await Refresh();
-    }
 
-    private async Task NoShowAsync(SessionRow row)
-    {
-        errorMessage = statusMessage = null;
-        Report(await Scheduling.MarkNoShowAsync(row.SessionId, Now), $"Marked {row.TutorName} a no-show.");
-        await Refresh();
-    }
 
-    private async Task CancelAsync(SessionRow row)
-    {
-        errorMessage = statusMessage = null;
-        Report(await Scheduling.CancelAsync(row.SessionId, "Cancelled by the observer", Now),
-               $"Released {row.TutorName} on {row.StartsAt:ddd d MMM}.");
-        await Refresh();
-    }
 
     private void Report(SchedulingResult result, string success)
     {
