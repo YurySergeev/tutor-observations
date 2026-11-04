@@ -1,16 +1,27 @@
 @page "/calendar"
 @rendermode InteractiveServer
+@attribute [Authorize(Roles = Roles.Staff)]
 @implements IAsyncDisposable
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authorization
+@using TutorObservations.Web.Data
+@using TutorObservations.Web.Data.Scheduling
 @using TutorObservations.Web.Data.Tracking
 @inject TrackingService Tracking
+@inject SchedulingService Scheduling
 @inject TimeProvider Clock
 @inject ILogger<ObservationCalendar> Logger
 @inject IJSRuntime JS
+@inject AuthenticationStateProvider AuthState
 
 <PageTitle>Observation Calendar</PageTitle>
 
 <h1>Observation Calendar</h1>
-<p class="text-secondary">Upcoming schedules and previous observations, populated from your saved records.</p>
+<p class="text-secondary">
+    @(IsAvailableView
+        ? "Imported appointments you could still claim. Open a day to claim one."
+        : "Upcoming schedules and previous observations, populated from your saved records.")
+</p>
 
 <section class="calendar-view" aria-label="Observation calendar">
     <div class="calendar-toolbar">
@@ -26,18 +37,33 @@
             <label class="visually-hidden" for="calendar-month">Jump to month</label>
             <input id="calendar-month" class="form-control" type="month" value="@month.ToString("yyyy-MM")"
                    min="0001-01" max="9999-12" disabled="@loading" @onchange="JumpToMonth" />
-            <RadzenDropDown TValue="string" @bind-Value="statusFilter" Data="@statusOptions"
-                            Change="@(_ => ApplyFilter())" aria-label="Filter observations by status" Style="width:190px" />
+            <RadzenDropDown TValue="string" @bind-Value="view" Data="@viewOptions"
+                            Change="@(_ => LoadEvents())" aria-label="Choose what the calendar shows" Style="width:220px" />
+            @if (!IsAvailableView)
+            {
+                <RadzenDropDown TValue="string" @bind-Value="statusFilter" Data="@statusOptions"
+                                Change="@(_ => ApplyFilter())" aria-label="Filter observations by status" Style="width:190px" />
+            }
             <RadzenButton Icon="refresh" Text="Refresh" ButtonStyle="ButtonStyle.Light" Disabled="@loading" Click="@LoadEvents" />
         </div>
     </div>
 
     <div class="calendar-legend" aria-label="Calendar legend">
-        <RadzenBadge Text="Scheduled" BadgeStyle="BadgeStyle.Info" />
-        <RadzenBadge Text="Completed" BadgeStyle="BadgeStyle.Success" />
-        <RadzenBadge Text="Canceled" BadgeStyle="BadgeStyle.Danger" />
-        <RadzenBadge Text="No-show" BadgeStyle="BadgeStyle.Warning" />
-        <span class="text-secondary">Past dates and entries are shaded gray.</span>
+        @if (IsAvailableView)
+        {
+            <RadzenBadge Text="Free to claim" BadgeStyle="BadgeStyle.Info" />
+            <span class="text-secondary">
+                Only appointments you can actually claim are shown. Find a Session lists the rest with the reason.
+            </span>
+        }
+        else
+        {
+            <RadzenBadge Text="Scheduled" BadgeStyle="BadgeStyle.Info" />
+            <RadzenBadge Text="Completed" BadgeStyle="BadgeStyle.Success" />
+            <RadzenBadge Text="Canceled" BadgeStyle="BadgeStyle.Danger" />
+            <RadzenBadge Text="No-show" BadgeStyle="BadgeStyle.Warning" />
+            <span class="text-secondary">Past dates and entries are shaded gray.</span>
+        }
     </div>
     <div class="calendar-legend progress-legend" aria-label="Tutor progress legend">
         <span class="text-secondary">Tutor progress:</span>
@@ -55,7 +81,11 @@
     <div class="calendar-summary text-secondary" role="status">
         @if (loading)
         {
-            <span>Loading observations…</span>
+            <span>Loading…</span>
+        }
+        else if (IsAvailableView)
+        {
+            <span>@MonthCount appointment@(MonthCount == 1 ? "" : "s") free to claim in @month.ToString("MMMM"). Select a date to claim one.</span>
         }
         else
         {
@@ -98,20 +128,20 @@
                                         @if (day == Today) { <span class="today-label">Today</span> }
                                     </button>
                                     <div class="calendar-events">
-                                        @foreach (var entry in dayEntries.Take(3))
+                                        @foreach (var item in dayEntries.Take(3))
                                         {
-                                            <button @key="entry.ObservationId" type="button" class="@EventClass(entry)" style="@entry.NameAppearance?.RowStyle"
-                                                    title="@($"{entry.TutorName} · {EntryCaption(entry)}")"
-                                                    aria-label="@($"{entry.TutorName}, {day:D}, {EntryCaption(entry)}. Show details.")"
-                                                    @onclick="@(() => SelectDay(day, entry.ObservationId))">
-                                                <span class="event-name" title="@entry.NameAppearance?.Label">@entry.TutorName</span>
-                                                <span class="event-caption">@EntryCaption(entry)</span>
+                                            <button @key="item.Key" type="button" class="@item.CssClass" style="@item.Appearance?.RowStyle"
+                                                    title="@($"{item.TutorName} · {item.Caption}")"
+                                                    aria-label="@($"{item.TutorName}, {day:D}, {item.Caption}. Show details.")"
+                                                    @onclick="@(() => SelectDay(day, item.Key))">
+                                                <span class="event-name" title="@item.Appearance?.Label">@item.TutorName</span>
+                                                <span class="event-caption">@item.Caption</span>
                                             </button>
                                         }
                                         @if (dayEntries.Count > 3)
                                         {
                                             <button type="button" class="calendar-more" aria-haspopup="dialog"
-                                                    aria-label="@($"Show all {dayEntries.Count} observations for {day:D}")" @onclick="@(() => SelectDay(day))">
+                                                    aria-label="@($"Show all {dayEntries.Count} entries for {day:D}")" @onclick="@(() => SelectDay(day))">
                                                 +@(dayEntries.Count - 3) more
                                             </button>
                                         }
@@ -138,7 +168,10 @@
                     @if (selectedDate < Today) { <RadzenBadge Text="Past date" BadgeStyle="BadgeStyle.Secondary" /> }
                 </div>
                 <p id="day-observation-count" class="text-secondary small mb-0">
-                    @EntriesFor(selectedDate).Count observation@(EntriesFor(selectedDate).Count == 1 ? "" : "s")
+                    @EntriesFor(selectedDate).Count
+                    @(IsAvailableView
+                        ? EntriesFor(selectedDate).Count == 1 ? "appointment free to claim" : "appointments free to claim"
+                        : EntriesFor(selectedDate).Count == 1 ? "observation" : "observations")
                 </p>
             </div>
             <button type="button" class="btn-close" aria-label="Close observations" autofocus @onclick="CloseDayDialog"></button>
@@ -146,34 +179,74 @@
         <div class="calendar-modal-body" tabindex="0" role="region" aria-label="Observations for the selected day">
         @if (!loading && error is null)
         {
+            @if (claimMessage is not null)
+            {
+                <div class="alert @(claimFailed ? "alert-danger" : "alert-success")" role="alert">@claimMessage</div>
+            }
+
             var selectedEntries = EntriesFor(selectedDate);
             @if (selectedEntries.Count == 0)
             {
-                <p class="text-secondary mb-0">No observations match the selected date and filter.</p>
+                <p class="text-secondary mb-0">
+                    @(IsAvailableView
+                        ? "Nothing free to claim on this date."
+                        : "No observations match the selected date and filter.")
+                </p>
             }
             else
             {
                 <div class="agenda-list">
-                    @foreach (var entry in selectedEntries)
+                    @foreach (var item in selectedEntries)
                     {
-                        <article @key="entry.ObservationId" class="agenda-entry @(selectedObservation == entry.ObservationId ? "highlighted" : "")" style="@entry.NameAppearance?.RowStyle">
-                            <div class="agenda-title">
-                                <h3 class="h6 mb-0" title="@entry.NameAppearance?.Label">@entry.TutorName</h3>
-                                <RadzenBadge Text="@entry.StatusLabel" BadgeStyle="@StatusBadgeStyle(entry.Status)" />
-                                @if (entry.ObservationNumber is { } number) { <span class="text-secondary">Observation @number</span> }
-                            </div>
-                            <dl>
-                                @if (!string.IsNullOrEmpty(entry.TimeLabel))
-                                {
-                                    <div><dt>Time</dt><dd>@entry.TimeLabel</dd></div>
-                                }
-                                <div><dt>Observer</dt><dd>@entry.Observer</dd></div>
-                                <div><dt>Location</dt><dd>@entry.Location</dd></div>
-                                <div><dt>Semester</dt><dd>@entry.Semester</dd></div>
-                            </dl>
-                            @if (entry.Status == ObservationStatus.Scheduled && entry.Date.Date < Today)
+                        <article @key="item.Key" class="agenda-entry @(selectedKey == item.Key ? "highlighted" : "")" style="@item.Appearance?.RowStyle">
+                            @if (item.Session is { } session)
                             {
-                                <p class="text-secondary mb-0 small">This date has passed; a completion outcome has not been recorded.</p>
+                                <div class="agenda-title">
+                                    <h3 class="h6 mb-0" title="@item.Appearance?.Label">@item.TutorName</h3>
+                                    <RadzenBadge Text="Free to claim" BadgeStyle="BadgeStyle.Info" />
+                                </div>
+                                <dl>
+                                    <div><dt>Time</dt><dd>@session.StartsAt.ToString("h:mm tt") &ndash; @session.EndsAt.ToString("h:mm tt")</dd></div>
+                                    <div><dt>Course</dt><dd>@(session.Course ?? "—")</dd></div>
+                                    <div><dt>Location</dt><dd>@(session.Location ?? "—")</dd></div>
+                                </dl>
+                                @if (!session.FitsAvailability)
+                                {
+                                    <p class="text-secondary mb-2 small">This is outside the availability you saved.</p>
+                                }
+                                @if (confirmingSessionId == session.SessionId)
+                                {
+                                    <RadzenButton Text="Claim anyway" ButtonStyle="ButtonStyle.Warning" Disabled="@claiming"
+                                                  Click="@(() => ClaimAsync(session, confirmed: true))" />
+                                    <RadzenButton Text="Never mind" ButtonStyle="ButtonStyle.Light" Disabled="@claiming"
+                                                  Click="@(() => confirmingSessionId = null)" />
+                                }
+                                else
+                                {
+                                    <RadzenButton Text="Claim this appointment" ButtonStyle="ButtonStyle.Primary" Disabled="@claiming"
+                                                  Click="@(() => ClaimAsync(session, confirmed: false))" />
+                                }
+                            }
+                            else if (item.Observation is { } entry)
+                            {
+                                <div class="agenda-title">
+                                    <h3 class="h6 mb-0" title="@item.Appearance?.Label">@entry.TutorName</h3>
+                                    <RadzenBadge Text="@entry.StatusLabel" BadgeStyle="@StatusBadgeStyle(entry.Status)" />
+                                    @if (entry.ObservationNumber is { } number) { <span class="text-secondary">Observation @number</span> }
+                                </div>
+                                <dl>
+                                    @if (!string.IsNullOrEmpty(entry.TimeLabel))
+                                    {
+                                        <div><dt>Time</dt><dd>@entry.TimeLabel</dd></div>
+                                    }
+                                    <div><dt>Observer</dt><dd>@entry.Observer</dd></div>
+                                    <div><dt>Location</dt><dd>@entry.Location</dd></div>
+                                    <div><dt>Semester</dt><dd>@entry.Semester</dd></div>
+                                </dl>
+                                @if (entry.Status == ObservationStatus.Scheduled && entry.Date.Date < Today)
+                                {
+                                    <p class="text-secondary mb-0 small">This date has passed; a completion outcome has not been recorded.</p>
+                                }
                             }
                         </article>
                     }
@@ -188,20 +261,46 @@
 </section>
 
 @code {
+    private const string ViewObservations = "Scheduled observations";
+    private const string ViewAvailable = "Available to schedule";
+
     private static readonly string[] dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     private static readonly string[] statusOptions = ["All observations", "Scheduled", "Completed", "Canceled", "No-show"];
+    private static readonly string[] viewOptions = [ViewObservations, ViewAvailable];
+
+    // One shape for both sources, so the grid cells and the day dialog render either without
+    // knowing which view is on. Exactly one of Observation and Session is set.
+    private sealed record CalendarItem(
+        string Key,
+        string TutorName,
+        DateTime Date,
+        string Caption,
+        string CssClass,
+        TutorProgressAppearance? Appearance,
+        ObservationCalendarEntry? Observation,
+        SessionRow? Session);
+
     private DateTime month;
     private DateTime selectedDate;
-    private int? selectedObservation;
+    private string? selectedKey;
     private string statusFilter = "All observations";
+    private string view = ViewObservations;
     private string? error;
     private bool loading;
     private List<ObservationCalendarEntry> entries = [];
-    private Dictionary<DateTime, List<ObservationCalendarEntry>> days = [];
+    private List<SessionRow> openSessions = [];
+    private Dictionary<DateTime, List<CalendarItem>> days = [];
     private ElementReference dayDialog;
     private IJSObjectReference? dialogModule;
     private bool openDayDialog;
 
+    private int observerId;
+    private int? confirmingSessionId;
+    private bool claiming;
+    private bool claimFailed;
+    private string? claimMessage;
+
+    private bool IsAvailableView => view == ViewAvailable;
     private DateTime Today => Clock.GetLocalNow().Date;
     private long GridStartTicks => month.Ticks - (int)month.DayOfWeek * TimeSpan.TicksPerDay;
     private DateTime GridStart => new(Math.Max(0, GridStartTicks));
@@ -212,6 +311,12 @@
     {
         selectedDate = Today;
         month = new DateTime(Today.Year, Today.Month, 1);
+
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        observerId = await Scheduling.GetOrCreateObserverIdAsync(
+            auth.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "",
+            auth.User.Identity?.Name ?? "");
+
         await LoadEvents();
     }
 
@@ -247,18 +352,35 @@
     {
         loading = true;
         error = null;
-        selectedObservation = null;
+        selectedKey = null;
+        confirmingSessionId = null;
         try
         {
             var endTicks = GridStartTicks + WeekCount * 7L * TimeSpan.TicksPerDay;
             var end = endTicks > DateTime.MaxValue.Ticks ? DateTime.MaxValue : new DateTime(endTicks);
-            entries = await Tracking.GetCalendarEventsAsync(GridStart, end);
+
+            if (IsAvailableView)
+            {
+                // Only what this observer could actually take. SchedulingRules decides, so the
+                // calendar can never offer an appointment the claim would then refuse.
+                var board = await Scheduling.ListBoardAsync(observerId, GridStart, end, Clock.GetLocalNow().DateTime);
+                openSessions = board.Where(r => r.Claimable).ToList();
+                entries = [];
+            }
+            else
+            {
+                entries = await Tracking.GetCalendarEventsAsync(GridStart, end);
+                openSessions = [];
+            }
         }
         catch (Exception ex)
         {
-            Logger.LogError(ex, "Could not load the observation calendar for {Month}.", month);
+            Logger.LogError(ex, "Could not load the {View} calendar for {Month}.", view, month);
             entries = [];
-            error = "Observations could not be loaded. Please try Refresh.";
+            openSessions = [];
+            error = IsAvailableView
+                ? "Open appointments could not be loaded. Please try Refresh."
+                : "Observations could not be loaded. Please try Refresh.";
         }
         finally
         {
@@ -269,18 +391,75 @@
 
     private void ApplyFilter()
     {
-        selectedObservation = null;
-        days = entries.Where(e => statusFilter == "All observations" || e.StatusLabel == statusFilter)
-            .GroupBy(e => e.Date.Date).ToDictionary(g => g.Key, g => g.ToList());
+        selectedKey = null;
+
+        var items = IsAvailableView
+            ? openSessions.Select(ToItem)
+            : entries.Where(e => statusFilter == "All observations" || e.StatusLabel == statusFilter).Select(ToItem);
+
+        days = items
+            .GroupBy(i => i.Date.Date)
+            .ToDictionary(g => g.Key, g => g.OrderBy(i => i.Date).ToList());
     }
 
-    private List<ObservationCalendarEntry> EntriesFor(DateTime day) => days.GetValueOrDefault(day) ?? [];
+    private CalendarItem ToItem(ObservationCalendarEntry entry) => new(
+        Key: $"obs:{entry.ObservationId}",
+        TutorName: entry.TutorName,
+        Date: entry.Date,
+        Caption: string.IsNullOrEmpty(entry.TimeLabel) ? entry.StatusLabel : $"{entry.TimeLabel} · {entry.StatusLabel}",
+        CssClass: $"calendar-event {StatusClass(entry.Status)} {(entry.Date.Date < Today ? "past-event" : "")}",
+        Appearance: entry.NameAppearance,
+        Observation: entry,
+        Session: null);
 
-    private void SelectDay(DateTime day, int? observationId = null)
+    private CalendarItem ToItem(SessionRow session) => new(
+        Key: $"sess:{session.SessionId}",
+        TutorName: session.TutorName,
+        Date: session.StartsAt,
+        Caption: $"{session.StartsAt:h:mm tt} · free",
+        CssClass: "calendar-event status-scheduled",
+        Appearance: null,
+        Observation: null,
+        Session: session);
+
+    private List<CalendarItem> EntriesFor(DateTime day) => days.GetValueOrDefault(day) ?? [];
+
+    private void SelectDay(DateTime day, string? key = null)
     {
         selectedDate = day;
-        selectedObservation = observationId;
+        selectedKey = key;
+        confirmingSessionId = null;
+        claimMessage = null;
         openDayDialog = true;
+    }
+
+    private async Task ClaimAsync(SessionRow session, bool confirmed)
+    {
+        // Availability only asks once; it never blocks.
+        if (!confirmed && !session.FitsAvailability)
+        {
+            confirmingSessionId = session.SessionId;
+            return;
+        }
+
+        claiming = true;
+        claimMessage = null;
+        try
+        {
+            var result = await Scheduling.ClaimAsync(session.SessionId, observerId, Clock.GetLocalNow().DateTime);
+            claimFailed = !result.Success;
+            claimMessage = result.Success
+                ? $"Claimed {session.TutorName} at {session.StartsAt:h:mm tt}. It is now under Scheduled observations."
+                : result.Error;
+        }
+        finally
+        {
+            claiming = false;
+            confirmingSessionId = null;
+        }
+
+        // A claimed appointment is no longer free, so it leaves this view.
+        await LoadEvents();
     }
 
     private async Task MoveMonth(int direction)
@@ -316,10 +495,10 @@
         day == selectedDate ? "selected-day" : "",
     });
 
-    private static string DayLabel(DateTime day, int count) => $"{day:D}, {count} observation{(count == 1 ? "" : "s")}. Show day details.";
-    private static string EntryCaption(ObservationCalendarEntry entry) => string.IsNullOrEmpty(entry.TimeLabel)
-        ? entry.StatusLabel : $"{entry.TimeLabel} · {entry.StatusLabel}";
-    private string EventClass(ObservationCalendarEntry entry) => $"calendar-event {StatusClass(entry.Status)} {(entry.Date.Date < Today ? "past-event" : "")}";
+    private string DayLabel(DateTime day, int count) => IsAvailableView
+        ? $"{day:D}, {count} appointment{(count == 1 ? "" : "s")} free to claim. Show day details."
+        : $"{day:D}, {count} observation{(count == 1 ? "" : "s")}. Show day details.";
+
     private static string StatusClass(ObservationStatus status) => status switch
     {
         ObservationStatus.Completed => "completed",
