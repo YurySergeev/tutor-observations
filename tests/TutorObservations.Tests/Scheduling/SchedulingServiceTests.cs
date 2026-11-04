@@ -163,6 +163,50 @@ public class SchedulingServiceTests : IDisposable
         Assert.False(result.Success);
     }
 
+    // ProgramAssistant.ApplicationUserId is a foreign key to AspNetUsers, so the account
+    // has to exist before an observer row can point at it.
+    private void AddAccount(string id, string displayName)
+    {
+        using var db = factory.CreateDbContext();
+        db.Users.Add(new ApplicationUser
+        {
+            Id = id, DisplayName = displayName,
+            UserName = $"{id}@example.com", NormalizedUserName = $"{id.ToUpperInvariant()}@EXAMPLE.COM",
+            Email = $"{id}@example.com", NormalizedEmail = $"{id.ToUpperInvariant()}@EXAMPLE.COM",
+        });
+        db.SaveChanges();
+    }
+
+    [Fact]
+    public async Task An_observer_row_is_created_on_first_use_and_reused_after()
+    {
+        AddAccount("user-1", "Dana Reyes");
+
+        var first = await service.GetOrCreateObserverIdAsync("user-1", "Dana Reyes");
+        var again = await service.GetOrCreateObserverIdAsync("user-1", "Dana Reyes");
+
+        Assert.Equal(first, again);
+
+        await using var db = factory.CreateDbContext();
+        var created = await db.ProgramAssistants.SingleAsync(p => p.ApplicationUserId == "user-1");
+        Assert.Equal("DR", created.Initials);
+        Assert.Equal("Dana", created.FirstName);
+        Assert.Equal("Reyes", created.LastName);
+    }
+
+    [Fact]
+    public async Task Clashing_initials_get_a_suffix_because_the_column_is_unique()
+    {
+        AddAccount("user-2", "Paula Osei");
+
+        // ProgramAssistant 5 is "Pat Observer", initials PO.
+        var id = await service.GetOrCreateObserverIdAsync("user-2", "Paula Osei");
+
+        await using var db = factory.CreateDbContext();
+        var created = await db.ProgramAssistants.SingleAsync(p => p.ProgramAssistantId == id);
+        Assert.Equal("PO2", created.Initials);
+    }
+
     [Fact]
     public async Task A_ga_cannot_reassign_into_a_time_clash()
     {

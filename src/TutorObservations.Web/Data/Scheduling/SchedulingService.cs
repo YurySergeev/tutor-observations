@@ -74,6 +74,50 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
         return new SchedulingResult(true, null);
     }
 
+    // Observers are identified by ProgramAssistantId everywhere, but GAs and Dept Heads may have
+    // no roster row. The first time such a person uses the scheduler, give them one. Initials are
+    // uniquely indexed, so a clash falls back to appending a number.
+    public async Task<int> GetOrCreateObserverIdAsync(string applicationUserId, string displayName)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+
+        var existing = await db.ProgramAssistants
+            .FirstOrDefaultAsync(p => p.ApplicationUserId == applicationUserId);
+        if (existing is not null)
+        {
+            return existing.ProgramAssistantId;
+        }
+
+        var name = string.IsNullOrWhiteSpace(displayName) ? "Observer" : displayName.Trim();
+        var parts = name.Split([' ', ',', '.'], StringSplitOptions.RemoveEmptyEntries);
+        var first = parts.Length > 1 ? parts[0] : name;
+        var last = parts.Length > 1 ? parts[^1] : "";
+
+        var baseInitials = string.Concat(parts.Take(3).Select(p => char.ToUpperInvariant(p[0])));
+        if (baseInitials.Length == 0)
+        {
+            baseInitials = "OB";
+        }
+
+        var initials = baseInitials;
+        for (var suffix = 2; await db.ProgramAssistants.AnyAsync(p => p.Initials == initials); suffix++)
+        {
+            initials = $"{baseInitials}{suffix}";
+        }
+
+        var observer = new ProgramAssistant
+        {
+            FirstName = first,
+            LastName = last,
+            Initials = initials,
+            ApplicationUserId = applicationUserId,
+        };
+        db.ProgramAssistants.Add(observer);
+        await db.SaveChangesAsync();
+
+        return observer.ProgramAssistantId;
+    }
+
     // GA and Dept Head only; the caller enforces that. Rule 8 is re-run for the new observer,
     // because moving an observation can put someone in two rooms at once just as a claim can.
     public async Task<SchedulingResult> ReassignAsync(int sessionId, int newProgramAssistantId, DateTime now)
