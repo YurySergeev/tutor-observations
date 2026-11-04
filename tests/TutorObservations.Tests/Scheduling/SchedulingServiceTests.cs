@@ -90,4 +90,76 @@ public class SchedulingServiceTests : IDisposable
         Assert.False(result.Success);
         Assert.NotNull(result.Error);
     }
+
+    [Fact]
+    public async Task Cancelling_frees_the_appointment_for_someone_else()
+    {
+        await service.ClaimAsync(10, 5, Now);
+
+        var cancelled = await service.CancelAsync(sessionId: 10, reason: "Double booked", now: Now);
+        Assert.True(cancelled.Success);
+
+        var reclaimed = await service.ClaimAsync(10, 5, Now);
+        Assert.True(reclaimed.Success);
+    }
+
+    [Fact]
+    public async Task Cancelling_needs_a_reason()
+    {
+        await service.ClaimAsync(10, 5, Now);
+
+        var result = await service.CancelAsync(sessionId: 10, reason: "   ", now: Now);
+
+        Assert.False(result.Success);
+    }
+
+    [Fact]
+    public async Task A_no_show_does_not_count_toward_the_two()
+    {
+        await service.ClaimAsync(10, 5, Now);
+
+        var marked = await service.MarkNoShowAsync(sessionId: 10, now: Now.AddDays(3).AddHours(1));
+        Assert.True(marked.Success);
+
+        await using var db = factory.CreateDbContext();
+        Assert.Equal(0, await db.Observations.CountAsync(o => o.Status == ObservationStatus.Completed));
+        Assert.Equal(1, await db.Observations.CountAsync(o => o.Status == ObservationStatus.NoShow));
+        // The number is handed back, so the next claim is still observation 1.
+        Assert.Null((await db.Observations.SingleAsync()).ObservationNumber);
+    }
+
+    [Fact]
+    public async Task Completing_counts_toward_the_two_and_records_the_date()
+    {
+        await service.ClaimAsync(10, 5, Now);
+        var when = Now.AddDays(3).AddHours(1);
+
+        var completed = await service.CompleteAsync(sessionId: 10, now: when);
+
+        Assert.True(completed.Success);
+        await using var db = factory.CreateDbContext();
+        var observation = await db.Observations.SingleAsync();
+        Assert.Equal(ObservationStatus.Completed, observation.Status);
+        Assert.Equal(when, observation.CompletedDate);
+        Assert.Equal(1, observation.ObservationNumber);
+    }
+
+    [Fact]
+    public async Task An_observation_cannot_be_completed_before_it_starts()
+    {
+        await service.ClaimAsync(10, 5, Now);
+
+        var tooEarly = await service.CompleteAsync(sessionId: 10, now: Now);
+
+        Assert.False(tooEarly.Success);
+        Assert.Contains("has not started", tooEarly.Error);
+    }
+
+    [Fact]
+    public async Task Closing_an_appointment_nobody_claimed_is_refused()
+    {
+        var result = await service.CancelAsync(sessionId: 10, reason: "Nothing to cancel", now: Now);
+
+        Assert.False(result.Success);
+    }
 }

@@ -74,6 +74,58 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
         return new SchedulingResult(true, null);
     }
 
+    public Task<SchedulingResult> CancelAsync(int sessionId, string reason, DateTime now) =>
+        CloseAsync(sessionId, ObservationStatus.Canceled, reason, now, requireStarted: false);
+
+    public Task<SchedulingResult> MarkNoShowAsync(int sessionId, DateTime now) =>
+        CloseAsync(sessionId, ObservationStatus.NoShow, null, now, requireStarted: true);
+
+    public Task<SchedulingResult> CompleteAsync(int sessionId, DateTime now) =>
+        CloseAsync(sessionId, ObservationStatus.Completed, null, now, requireStarted: true);
+
+    // All three end states are terminal. Cancel and no-show hand the observation number back, so
+    // the next claim on that tutor picks it up again; only a completed observation keeps one.
+    private async Task<SchedulingResult> CloseAsync(
+        int sessionId, ObservationStatus target, string? reason, DateTime now, bool requireStarted)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+
+        var observation = await db.Observations
+            .Include(o => o.TutoringSession)
+            .FirstOrDefaultAsync(o => o.TutoringSessionId == sessionId && o.Status == ObservationStatus.Scheduled);
+
+        if (observation is null)
+        {
+            return new SchedulingResult(false, "There is no scheduled observation on this appointment.");
+        }
+        if (target == ObservationStatus.Canceled && string.IsNullOrWhiteSpace(reason))
+        {
+            return new SchedulingResult(false, "Give a reason for cancelling.");
+        }
+        if (requireStarted && observation.TutoringSession is { } session && now < session.StartsAt)
+        {
+            return new SchedulingResult(false, "This appointment has not started yet.");
+        }
+
+        observation.Status = target;
+
+        if (target == ObservationStatus.Completed)
+        {
+            observation.CompletedDate = now;
+        }
+        else
+        {
+            observation.ObservationNumber = null;
+            if (target == ObservationStatus.Canceled)
+            {
+                observation.Notes = reason;
+            }
+        }
+
+        await db.SaveChangesAsync();
+        return new SchedulingResult(true, null);
+    }
+
     // TrackingService scopes every query by semester, so a claim with no SemesterId is invisible to
     // the grid and to the two-per-semester count. Resolved from the session's own date rather than
     // today, which matters for an appointment booked across a semester boundary.
