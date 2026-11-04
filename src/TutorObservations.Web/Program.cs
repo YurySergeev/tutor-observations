@@ -73,6 +73,7 @@ builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSe
 // Tracking roster, observations and forms (pages call this instead of the DbContext).
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<TutorObservations.Web.Data.Tracking.TrackingService>();
+builder.Services.AddScoped<TutorObservations.Web.Data.AppointmentImporter>();
 
 if (!builder.Environment.IsDevelopment())
 {
