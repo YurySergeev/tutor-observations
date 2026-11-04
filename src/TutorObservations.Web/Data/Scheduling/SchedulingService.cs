@@ -74,6 +74,40 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
         return new SchedulingResult(true, null);
     }
 
+    // GA and Dept Head only; the caller enforces that. Rule 8 is re-run for the new observer,
+    // because moving an observation can put someone in two rooms at once just as a claim can.
+    public async Task<SchedulingResult> ReassignAsync(int sessionId, int newProgramAssistantId, DateTime now)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+
+        var observation = await db.Observations
+            .Include(o => o.TutoringSession)
+            .FirstOrDefaultAsync(o => o.TutoringSessionId == sessionId && o.Status == ObservationStatus.Scheduled);
+
+        if (observation?.TutoringSession is not { } session)
+        {
+            return new SchedulingResult(false, "There is no scheduled observation on this appointment.");
+        }
+
+        var clash = await db.Observations.AnyAsync(o =>
+            o.ProgramAssistantId == newProgramAssistantId
+            && o.Status == ObservationStatus.Scheduled
+            && o.TutoringSessionId != sessionId
+            && o.TutoringSession != null
+            && o.TutoringSession.StartsAt < session.EndsAt
+            && session.StartsAt < o.TutoringSession.EndsAt);
+
+        if (clash)
+        {
+            return new SchedulingResult(false, "That observer already has an observation at this time.");
+        }
+
+        observation.ProgramAssistantId = newProgramAssistantId;
+        await db.SaveChangesAsync();
+
+        return new SchedulingResult(true, null);
+    }
+
     public Task<SchedulingResult> CancelAsync(int sessionId, string reason, DateTime now) =>
         CloseAsync(sessionId, ObservationStatus.Canceled, reason, now, requireStarted: false);
 

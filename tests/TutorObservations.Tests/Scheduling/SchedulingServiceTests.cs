@@ -162,4 +162,41 @@ public class SchedulingServiceTests : IDisposable
 
         Assert.False(result.Success);
     }
+
+    [Fact]
+    public async Task A_ga_cannot_reassign_into_a_time_clash()
+    {
+        AddObserver(6, "SS");
+        await using (var db = factory.CreateDbContext())
+        {
+            db.Tutors.Add(new Tutor { TutorId = 2, LastName = "Other", FirstName = "Tutor", User = "otutor" });
+            db.TutoringSessions.Add(new TutoringSession
+            {
+                Id = 11, ExternalKey = "k11", TutorId = 2,
+                StartsAt = Now.AddDays(3).AddMinutes(30), EndsAt = Now.AddDays(3).AddMinutes(90),
+                Status = SessionStatus.Scheduled
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await service.ClaimAsync(10, 5, Now);   // PA 5 takes session 10
+        await service.ClaimAsync(11, 6, Now);   // PA 6 takes session 11, which overlaps it
+
+        var result = await service.ReassignAsync(sessionId: 10, newProgramAssistantId: 6, now: Now);
+
+        Assert.False(result.Success);
+    }
+
+    [Fact]
+    public async Task Reassigning_to_a_free_observer_moves_the_observation()
+    {
+        AddObserver(6, "SS");
+        await service.ClaimAsync(10, 5, Now);
+
+        var result = await service.ReassignAsync(sessionId: 10, newProgramAssistantId: 6, now: Now);
+
+        Assert.True(result.Success);
+        await using var db = factory.CreateDbContext();
+        Assert.Equal(6, (await db.Observations.SingleAsync()).ProgramAssistantId);
+    }
 }
