@@ -15,14 +15,23 @@ public class ImportPreview
     public SortedSet<string> UnmatchedTutors { get; } = new();
     public int ToAdd { get; set; }
     public int ToUpdate { get; set; }
-    public int ToCancel { get; set; }
     public int Unchanged { get; set; }
+
+    // Appointments already saved for the days this export covers that the export does not mention.
+    // Reported only: the importer never cancels anything, because an export that covers part of a
+    // day would otherwise delete real appointments and the observations booked on them.
+    public List<string> MissingFromExport { get; } = new();
 }
 
 public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory)
 {
-    // PLACEHOLDER header names. Add the real column names from the Navigate report here.
-    // Student name, ID and email columns are deliberately not listed: they are never read.
+    // Confirmed against the real export (example_appointments_export.csv, November 2026), whose
+    // header row is:
+    //   Appointment ID,Student Name,Student Email,Tutor Username,Start Time,End Time,Course,Location
+    // The other spellings are kept as a cushion in case Navigate is reconfigured.
+    //
+    // Student Name and Student Email are present in the file and are deliberately absent from this
+    // table, so there is no way for the importer to read them. See AppointmentImportTests.
     private static readonly Dictionary<string, string[]> Aliases = new()
     {
         ["id"]       = ["appointment id", "appt id", "appointmentid", "id"],
@@ -121,13 +130,13 @@ public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory
         var plan = await BuildPlan(db, p.Rows);
         p.ToAdd = plan.Add.Count;
         p.ToUpdate = plan.Update.Count;
-        p.ToCancel = plan.Cancel.Count;
+        p.MissingFromExport.AddRange(plan.Missing.Select(Describe));
         p.Unchanged = plan.Unchanged;
         return p;
     }
 
     // Saves the changes: adds new sessions, updates changed ones, cancels ones missing from the file.
-    public async Task<(int Added, int Updated, int Cancelled)> ApplyAsync(ImportPreview preview)
+    public async Task<(int Added, int Updated)> ApplyAsync(ImportPreview preview)
     {
         await using var db = await factory.CreateDbContextAsync();
         var plan = await BuildPlan(db, preview.Rows);
@@ -159,38 +168,19 @@ public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory
             s.LastImportedAt = now;
         }
 
-        foreach (var s in plan.Cancel)
-        {
-            s.Status = SessionStatus.Canceled;
-            s.LastImportedAt = now;
-        }
-
-        // An observation booked on a session that disappeared from Navigate is released too.
-        var cancelledIds = plan.Cancel.Select(s => s.Id).ToList();
-        if (cancelledIds.Count > 0)
-        {
-            var affected = await db.Observations
-                .Where(o => o.TutoringSessionId != null
-                         && cancelledIds.Contains(o.TutoringSessionId.Value)
-                         && o.Status == ObservationStatus.Scheduled)
-                .ToListAsync();
-            foreach (var observation in affected)
-            {
-                observation.Status = ObservationStatus.Canceled;
-                observation.ObservationNumber = null;
-                observation.Notes = "Appointment removed from the Navigate export.";
-            }
-        }
+        // Nothing is cancelled here on purpose. An export covering part of a day would otherwise
+        // delete appointments it simply does not mention, along with the observations booked on
+        // them. Appointments Navigate dropped are listed in the preview for a GA to cancel by hand.
 
         await db.SaveChangesAsync();
-        return (plan.Add.Count, plan.Update.Count, plan.Cancel.Count);
+        return (plan.Add.Count, plan.Update.Count);
     }
 
     private sealed class Plan
     {
         public List<ParsedSession> Add { get; } = new();
         public List<(TutoringSession Session, ParsedSession Row)> Update { get; } = new();
-        public List<TutoringSession> Cancel { get; set; } = new();
+        public List<TutoringSession> Missing { get; set; } = new();
         public int Unchanged { get; set; }
     }
 
@@ -199,12 +189,14 @@ public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory
         var plan = new Plan();
         if (rows.Count == 0) return plan;
 
-        var min = rows.Min(r => r.StartsAt);
-        var max = rows.Max(r => r.EndsAt);
+        // Whole days, not the first and last appointment times. An export that happens to start at
+        // 2pm must not treat a 3pm appointment as "outside the file".
+        var firstDay = rows.Min(r => r.StartsAt).Date;
+        var lastDay = rows.Max(r => r.StartsAt).Date.AddDays(1);
         var keys = rows.Select(r => r.ExternalKey).ToList();
 
         var existing = await db.TutoringSessions
-            .Where(s => keys.Contains(s.ExternalKey) || (s.StartsAt >= min && s.StartsAt <= max))
+            .Where(s => keys.Contains(s.ExternalKey) || (s.StartsAt >= firstDay && s.StartsAt < lastDay))
             .ToListAsync();
         var byKey = existing.ToDictionary(s => s.ExternalKey);
         var fileKeys = keys.ToHashSet();
@@ -224,11 +216,12 @@ public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory
             }
         }
 
-        // Only sessions inside the file's date range can be cancelled by being absent.
-        plan.Cancel = existing
+        // Reported, never acted on. A GA cancels by hand if Navigate really dropped the appointment.
+        plan.Missing = existing
             .Where(s => s.Status == SessionStatus.Scheduled
                         && !fileKeys.Contains(s.ExternalKey)
-                        && s.StartsAt >= min && s.StartsAt <= max)
+                        && s.StartsAt >= firstDay && s.StartsAt < lastDay)
+            .OrderBy(s => s.StartsAt)
             .ToList();
         return plan;
     }
@@ -244,6 +237,13 @@ public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory
     }
 
     private static string? NullIfEmpty(string s) => string.IsNullOrWhiteSpace(s) ? null : s;
+
+    // One line a GA can act on: enough to find the appointment in Navigate, no student anywhere.
+    private static string Describe(TutoringSession s) =>
+        $"{s.StartsAt:ddd d MMM h:mm tt} – {s.EndsAt:h:mm tt}"
+        + (string.IsNullOrWhiteSpace(s.Course) ? "" : $", {s.Course}")
+        + (string.IsNullOrWhiteSpace(s.Location) ? "" : $", {s.Location}")
+        + $" ({s.ExternalKey})";
 
     // Small CSV reader: handles quoted fields, commas inside quotes, and Windows line endings.
     private static List<string[]> ParseCsv(TextReader reader)
