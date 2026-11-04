@@ -178,6 +178,68 @@ public class SchedulingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task The_board_marks_a_free_appointment_claimable_and_a_taken_one_mine()
+    {
+        var from = Now.Date;
+        var to = Now.Date.AddDays(14);
+
+        var before = await service.ListBoardAsync(5, from, to, Now);
+        var row = Assert.Single(before);
+        Assert.True(row.Claimable);
+        Assert.Null(row.ObserverInitials);
+        Assert.False(row.IsMine);
+        Assert.Equal("Tutor, Test", row.TutorName);
+
+        await service.ClaimAsync(10, 5, Now);
+
+        var after = Assert.Single(await service.ListBoardAsync(5, from, to, Now));
+        Assert.False(after.Claimable);
+        Assert.True(after.IsMine);
+        Assert.Equal("PO", after.ObserverInitials);
+    }
+
+    [Fact]
+    public async Task The_board_shows_someone_elses_claim_as_taken_and_not_mine()
+    {
+        AddObserver(6, "SS");
+        await service.ClaimAsync(10, 6, Now);
+
+        var row = Assert.Single(await service.ListBoardAsync(5, Now.Date, Now.Date.AddDays(14), Now));
+
+        Assert.False(row.Claimable);
+        Assert.False(row.IsMine);
+        Assert.Equal("SS", row.ObserverInitials);
+        Assert.Equal("Someone is already observing this appointment.", row.Reason);
+    }
+
+    [Fact]
+    public async Task The_board_flags_an_appointment_outside_saved_availability()
+    {
+        var availability = new AvailabilityService(factory);
+        // The appointment is on a Friday; only Monday is free.
+        await availability.AddAsync(5, DayOfWeek.Monday, new TimeOnly(9, 0), new TimeOnly(17, 0));
+
+        var row = Assert.Single(await service.ListBoardAsync(5, Now.Date, Now.Date.AddDays(14), Now));
+
+        Assert.True(row.Claimable);          // availability never blocks
+        Assert.False(row.FitsAvailability);  // but the page warns
+    }
+
+    [Fact]
+    public async Task Initials_come_from_the_display_name_not_the_email()
+    {
+        AddAccount("user-3", "Jordan Blake");
+
+        // Callers usually pass User.Identity.Name, which is the username.
+        var id = await service.GetOrCreateObserverIdAsync("user-3", "user-3@example.com");
+
+        await using var db = factory.CreateDbContext();
+        var created = await db.ProgramAssistants.SingleAsync(p => p.ProgramAssistantId == id);
+        Assert.Equal("JB", created.Initials);
+        Assert.Equal("Jordan", created.FirstName);
+    }
+
+    [Fact]
     public async Task An_observer_row_is_created_on_first_use_and_reused_after()
     {
         AddAccount("user-1", "Dana Reyes");
@@ -201,6 +263,9 @@ public class SchedulingServiceTests : IDisposable
 
         // ProgramAssistant 5 is "Pat Observer", initials PO.
         var id = await service.GetOrCreateObserverIdAsync("user-2", "Paula Osei");
+
+        await using var check = factory.CreateDbContext();
+        Assert.Equal("PO2", (await check.ProgramAssistants.SingleAsync(p => p.ProgramAssistantId == id)).Initials);
 
         await using var db = factory.CreateDbContext();
         var created = await db.ProgramAssistants.SingleAsync(p => p.ProgramAssistantId == id);

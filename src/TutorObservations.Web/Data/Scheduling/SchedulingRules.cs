@@ -38,13 +38,15 @@ public static class SchedulingRules
         {
             return Deny("This tutor already has both observations.");
         }
-        if (tutorHasLiveObservation)
-        {
-            return Deny("This tutor already has an observation scheduled.");
-        }
+        // Session before tutor: when the appointment in front of you is the tutor's live claim,
+        // both are true, and "someone is already observing this one" is the useful answer.
         if (sessionHasLiveObservation)
         {
             return Deny("Someone is already observing this appointment.");
+        }
+        if (tutorHasLiveObservation)
+        {
+            return Deny("This tutor already has an observation scheduled.");
         }
         if (!ObservationRules.CanBeObservedOn(tutor, session.StartsAt))
         {

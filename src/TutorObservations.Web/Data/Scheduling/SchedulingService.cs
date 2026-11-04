@@ -5,6 +5,22 @@ namespace TutorObservations.Web.Data.Scheduling;
 
 public sealed record SchedulingResult(bool Success, string? Error);
 
+// One appointment as the scheduling board shows it, already judged for the signed-in observer.
+public sealed record SessionRow(
+    int SessionId,
+    int TutorId,
+    string TutorName,
+    DateTime StartsAt,
+    DateTime EndsAt,
+    string? Course,
+    string? Location,
+    string? ObserverInitials,
+    bool IsMine,
+    bool Claimable,
+    string? Reason,
+    bool FitsAvailability,
+    bool IsOverdue);
+
 // The only thing that writes scheduling state. Every decision comes from SchedulingRules;
 // this adds the database reads the rules need and settles races with the filtered unique indexes.
 public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
@@ -74,6 +90,120 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
         return new SchedulingResult(true, null);
     }
 
+    // Every appointment in the window, judged for this observer by the same SchedulingRules the
+    // claim path uses, so the board can never offer something ClaimAsync would then refuse.
+    public async Task<List<SessionRow>> ListBoardAsync(int observerId, DateTime from, DateTime to, DateTime now)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+
+        var sessions = await db.TutoringSessions.AsNoTracking()
+            .Where(s => s.StartsAt >= from && s.StartsAt < to)
+            .OrderBy(s => s.StartsAt)
+            .ToListAsync();
+
+        if (sessions.Count == 0)
+        {
+            return [];
+        }
+
+        var sessionIds = sessions.Select(s => s.Id).ToList();
+        var tutorIds = sessions.Select(s => s.TutorId).Distinct().ToList();
+
+        var tutors = await db.Tutors.AsNoTracking()
+            .Where(t => tutorIds.Contains(t.TutorId))
+            .ToDictionaryAsync(t => t.TutorId);
+
+        // Live observations on these appointments, with the observer's initials for display.
+        var live = await db.Observations.AsNoTracking()
+            .Where(o => o.TutoringSessionId != null
+                     && sessionIds.Contains(o.TutoringSessionId!.Value)
+                     && o.Status == ObservationStatus.Scheduled)
+            .Select(o => new
+            {
+                SessionId = o.TutoringSessionId!.Value,
+                o.ProgramAssistantId,
+                Initials = o.ProgramAssistant != null ? o.ProgramAssistant.Initials : null,
+            })
+            .ToDictionaryAsync(x => x.SessionId);
+
+        // Completed observations per tutor, so the rules see the same counts as the tracking grid.
+        var completed = await db.Observations.AsNoTracking()
+            .Where(o => tutorIds.Contains(o.TutorId) && o.Status == ObservationStatus.Completed)
+            .Select(o => new { o.TutorId, o.ObservationNumber, o.CompletedDate })
+            .ToListAsync();
+
+        var tutorsWithLiveClaim = await db.Observations.AsNoTracking()
+            .Where(o => tutorIds.Contains(o.TutorId)
+                     && o.Status == ObservationStatus.Scheduled
+                     && o.TutoringSessionId != null)
+            .Select(o => o.TutorId)
+            .ToListAsync();
+        var liveByTutor = tutorsWithLiveClaim.ToHashSet();
+
+        var booked = await db.Observations.AsNoTracking()
+            .Where(o => o.ProgramAssistantId == observerId
+                     && o.Status == ObservationStatus.Scheduled
+                     && o.TutoringSession != null)
+            .Select(o => new { o.TutoringSession!.StartsAt, o.TutoringSession!.EndsAt })
+            .ToListAsync();
+        var observerFacts = new ObserverFacts(observerId, booked.Select(b => (b.StartsAt, b.EndsAt)).ToList());
+
+        var blocks = await db.ObserverAvailabilities.AsNoTracking()
+            .Where(a => a.ProgramAssistantId == observerId)
+            .ToListAsync();
+
+        var rows = new List<SessionRow>(sessions.Count);
+        foreach (var session in sessions)
+        {
+            if (!tutors.TryGetValue(session.TutorId, out var tutor))
+            {
+                continue;   // An appointment whose tutor left the roster.
+            }
+
+            var mine = completed.Where(c => c.TutorId == tutor.TutorId).ToList();
+            var tutorRow = new TutorRow
+            {
+                Id = tutor.TutorId,
+                LastName = tutor.LastName,
+                FirstName = tutor.FirstName,
+                User = tutor.User,
+                Status = tutor.Status,
+                Observ1 = mine.FirstOrDefault(c => c.ObservationNumber == 1)?.CompletedDate,
+                Observ2 = mine.FirstOrDefault(c => c.ObservationNumber == 2)?.CompletedDate,
+            };
+
+            live.TryGetValue(session.Id, out var claim);
+
+            var decision = SchedulingRules.CanClaim(
+                new SessionFacts(session.Id, session.StartsAt, session.EndsAt, session.Status),
+                tutorRow,
+                observerFacts,
+                tutorHasLiveObservation: liveByTutor.Contains(tutor.TutorId),
+                sessionHasLiveObservation: claim is not null,
+                now);
+
+            rows.Add(new SessionRow(
+                SessionId: session.Id,
+                TutorId: tutor.TutorId,
+                TutorName: tutorRow.TutorName,
+                StartsAt: session.StartsAt,
+                EndsAt: session.EndsAt,
+                Course: session.Course,
+                Location: session.Location,
+                ObserverInitials: claim?.Initials,
+                IsMine: claim is not null && claim.ProgramAssistantId == observerId,
+                Claimable: decision.Allowed,
+                Reason: decision.Reason,
+                FitsAvailability: blocks.Count == 0 || blocks.Any(b =>
+                    b.Day == session.StartsAt.DayOfWeek
+                    && b.StartTime <= TimeOnly.FromDateTime(session.StartsAt)
+                    && TimeOnly.FromDateTime(session.EndsAt) <= b.EndTime),
+                IsOverdue: claim is not null && session.EndsAt < now));
+        }
+
+        return rows;
+    }
+
     // Observers are identified by ProgramAssistantId everywhere, but GAs and Dept Heads may have
     // no roster row. The first time such a person uses the scheduler, give them one. Initials are
     // uniquely indexed, so a clash falls back to appending a number.
@@ -88,7 +218,14 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
             return existing.ProgramAssistantId;
         }
 
-        var name = string.IsNullOrWhiteSpace(displayName) ? "Observer" : displayName.Trim();
+        // Prefer the account's DisplayName. Callers usually pass User.Identity.Name, which is the
+        // username, so "ga@example.com" would otherwise become the initials "GC".
+        var stored = await db.Users
+            .Where(u => u.Id == applicationUserId)
+            .Select(u => u.DisplayName)
+            .FirstOrDefaultAsync();
+
+        var name = Pick(stored) ?? Pick(displayName) ?? "Observer";
         var parts = name.Split([' ', ',', '.'], StringSplitOptions.RemoveEmptyEntries);
         var first = parts.Length > 1 ? parts[0] : name;
         var last = parts.Length > 1 ? parts[^1] : "";
@@ -116,6 +253,13 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
         await db.SaveChangesAsync();
 
         return observer.ProgramAssistantId;
+
+        // An email address is a username, not a name: initials taken from it are meaningless.
+        static string? Pick(string? candidate)
+        {
+            var trimmed = candidate?.Trim();
+            return string.IsNullOrEmpty(trimmed) || trimmed.Contains('@') ? null : trimmed;
+        }
     }
 
     // GA and Dept Head only; the caller enforces that. Rule 8 is re-run for the new observer,
