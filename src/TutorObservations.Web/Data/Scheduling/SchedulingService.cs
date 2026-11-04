@@ -1,0 +1,388 @@
+using Microsoft.EntityFrameworkCore;
+using TutorObservations.Web.Data.Tracking;
+
+namespace TutorObservations.Web.Data.Scheduling;
+
+public sealed record SchedulingResult(bool Success, string? Error);
+
+// One appointment as the scheduling board shows it, already judged for the signed-in observer.
+public sealed record SessionRow(
+    int SessionId,
+    int TutorId,
+    string TutorName,
+    DateTime StartsAt,
+    DateTime EndsAt,
+    string? Course,
+    string? Location,
+    string? ObserverInitials,
+    bool IsMine,
+    bool Claimable,
+    string? Reason,
+    bool FitsAvailability,
+    bool IsOverdue);
+
+// The only thing that writes scheduling state. Every decision comes from SchedulingRules;
+// this adds the database reads the rules need and settles races with the filtered unique indexes.
+public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
+{
+    public async Task<SchedulingResult> ClaimAsync(int sessionId, int programAssistantId, DateTime now)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+
+        var session = await db.TutoringSessions.FirstOrDefaultAsync(s => s.Id == sessionId);
+        if (session is null)
+        {
+            return new SchedulingResult(false, "That appointment no longer exists.");
+        }
+
+        var tutorRow = await BuildTutorRowAsync(db, session.TutorId);
+        if (tutorRow is null)
+        {
+            return new SchedulingResult(false, "That tutor is not on the roster.");
+        }
+
+        var booked = await db.Observations
+            .Where(o => o.ProgramAssistantId == programAssistantId
+                     && o.Status == ObservationStatus.Scheduled
+                     && o.TutoringSession != null)
+            .Select(o => new { o.TutoringSession!.StartsAt, o.TutoringSession!.EndsAt })
+            .ToListAsync();
+
+        var decision = SchedulingRules.CanClaim(
+            new SessionFacts(session.Id, session.StartsAt, session.EndsAt, session.Status),
+            tutorRow,
+            new ObserverFacts(programAssistantId, booked.Select(b => (b.StartsAt, b.EndsAt)).ToList()),
+            tutorHasLiveObservation: await db.Observations.AnyAsync(o =>
+                o.TutorId == session.TutorId
+                && o.Status == ObservationStatus.Scheduled
+                && o.TutoringSessionId != null),
+            sessionHasLiveObservation: await db.Observations.AnyAsync(o =>
+                o.TutoringSessionId == sessionId
+                && o.Status == ObservationStatus.Scheduled),
+            now);
+
+        if (!decision.Allowed)
+        {
+            return new SchedulingResult(false, decision.Reason);
+        }
+
+        db.Observations.Add(new Observation
+        {
+            TutorId = session.TutorId,
+            ProgramAssistantId = programAssistantId,
+            TutoringSessionId = session.Id,
+            SemesterId = await SemesterForAsync(db, session.StartsAt),
+            ScheduledDate = session.StartsAt,
+            ObservationNumber = decision.ObservationNumber,
+            Status = ObservationStatus.Scheduled,
+        });
+
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateException)
+        {
+            // A filtered unique index rejected it: someone claimed this appointment or tutor first.
+            return new SchedulingResult(false, "Someone just claimed this appointment.");
+        }
+
+        return new SchedulingResult(true, null);
+    }
+
+    // Every appointment in the window, judged for this observer by the same SchedulingRules the
+    // claim path uses, so the board can never offer something ClaimAsync would then refuse.
+    public async Task<List<SessionRow>> ListBoardAsync(int observerId, DateTime from, DateTime to, DateTime now)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+
+        var sessions = await db.TutoringSessions.AsNoTracking()
+            .Where(s => s.StartsAt >= from && s.StartsAt < to)
+            .OrderBy(s => s.StartsAt)
+            .ToListAsync();
+
+        if (sessions.Count == 0)
+        {
+            return [];
+        }
+
+        var sessionIds = sessions.Select(s => s.Id).ToList();
+        var tutorIds = sessions.Select(s => s.TutorId).Distinct().ToList();
+
+        var tutors = await db.Tutors.AsNoTracking()
+            .Where(t => tutorIds.Contains(t.TutorId))
+            .ToDictionaryAsync(t => t.TutorId);
+
+        // Live observations on these appointments, with the observer's initials for display.
+        var live = await db.Observations.AsNoTracking()
+            .Where(o => o.TutoringSessionId != null
+                     && sessionIds.Contains(o.TutoringSessionId!.Value)
+                     && o.Status == ObservationStatus.Scheduled)
+            .Select(o => new
+            {
+                SessionId = o.TutoringSessionId!.Value,
+                o.ProgramAssistantId,
+                Initials = o.ProgramAssistant != null ? o.ProgramAssistant.Initials : null,
+            })
+            .ToDictionaryAsync(x => x.SessionId);
+
+        // Completed observations per tutor, so the rules see the same counts as the tracking grid.
+        var completed = await db.Observations.AsNoTracking()
+            .Where(o => tutorIds.Contains(o.TutorId) && o.Status == ObservationStatus.Completed)
+            .Select(o => new { o.TutorId, o.ObservationNumber, o.CompletedDate })
+            .ToListAsync();
+
+        var tutorsWithLiveClaim = await db.Observations.AsNoTracking()
+            .Where(o => tutorIds.Contains(o.TutorId)
+                     && o.Status == ObservationStatus.Scheduled
+                     && o.TutoringSessionId != null)
+            .Select(o => o.TutorId)
+            .ToListAsync();
+        var liveByTutor = tutorsWithLiveClaim.ToHashSet();
+
+        var booked = await db.Observations.AsNoTracking()
+            .Where(o => o.ProgramAssistantId == observerId
+                     && o.Status == ObservationStatus.Scheduled
+                     && o.TutoringSession != null)
+            .Select(o => new { o.TutoringSession!.StartsAt, o.TutoringSession!.EndsAt })
+            .ToListAsync();
+        var observerFacts = new ObserverFacts(observerId, booked.Select(b => (b.StartsAt, b.EndsAt)).ToList());
+
+        var blocks = await db.ObserverAvailabilities.AsNoTracking()
+            .Where(a => a.ProgramAssistantId == observerId)
+            .ToListAsync();
+
+        var rows = new List<SessionRow>(sessions.Count);
+        foreach (var session in sessions)
+        {
+            if (!tutors.TryGetValue(session.TutorId, out var tutor))
+            {
+                continue;   // An appointment whose tutor left the roster.
+            }
+
+            var mine = completed.Where(c => c.TutorId == tutor.TutorId).ToList();
+            var tutorRow = new TutorRow
+            {
+                Id = tutor.TutorId,
+                LastName = tutor.LastName,
+                FirstName = tutor.FirstName,
+                User = tutor.User,
+                Status = tutor.Status,
+                Observ1 = mine.FirstOrDefault(c => c.ObservationNumber == 1)?.CompletedDate,
+                Observ2 = mine.FirstOrDefault(c => c.ObservationNumber == 2)?.CompletedDate,
+            };
+
+            live.TryGetValue(session.Id, out var claim);
+
+            var decision = SchedulingRules.CanClaim(
+                new SessionFacts(session.Id, session.StartsAt, session.EndsAt, session.Status),
+                tutorRow,
+                observerFacts,
+                tutorHasLiveObservation: liveByTutor.Contains(tutor.TutorId),
+                sessionHasLiveObservation: claim is not null,
+                now);
+
+            rows.Add(new SessionRow(
+                SessionId: session.Id,
+                TutorId: tutor.TutorId,
+                TutorName: tutorRow.TutorName,
+                StartsAt: session.StartsAt,
+                EndsAt: session.EndsAt,
+                Course: session.Course,
+                Location: session.Location,
+                ObserverInitials: claim?.Initials,
+                IsMine: claim is not null && claim.ProgramAssistantId == observerId,
+                Claimable: decision.Allowed,
+                Reason: decision.Reason,
+                FitsAvailability: blocks.Count == 0 || blocks.Any(b =>
+                    b.Day == session.StartsAt.DayOfWeek
+                    && b.StartTime <= TimeOnly.FromDateTime(session.StartsAt)
+                    && TimeOnly.FromDateTime(session.EndsAt) <= b.EndTime),
+                IsOverdue: claim is not null && session.EndsAt < now));
+        }
+
+        return rows;
+    }
+
+    // Observers are identified by ProgramAssistantId everywhere, but GAs and Dept Heads may have
+    // no roster row. The first time such a person uses the scheduler, give them one. Initials are
+    // uniquely indexed, so a clash falls back to appending a number.
+    public async Task<int> GetOrCreateObserverIdAsync(string applicationUserId, string displayName)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+
+        var existing = await db.ProgramAssistants
+            .FirstOrDefaultAsync(p => p.ApplicationUserId == applicationUserId);
+        if (existing is not null)
+        {
+            return existing.ProgramAssistantId;
+        }
+
+        // Prefer the account's DisplayName. Callers usually pass User.Identity.Name, which is the
+        // username, so "ga@example.com" would otherwise become the initials "GC".
+        var stored = await db.Users
+            .Where(u => u.Id == applicationUserId)
+            .Select(u => u.DisplayName)
+            .FirstOrDefaultAsync();
+
+        var name = Pick(stored) ?? Pick(displayName) ?? "Observer";
+        var parts = name.Split([' ', ',', '.'], StringSplitOptions.RemoveEmptyEntries);
+        var first = parts.Length > 1 ? parts[0] : name;
+        var last = parts.Length > 1 ? parts[^1] : "";
+
+        var baseInitials = string.Concat(parts.Take(3).Select(p => char.ToUpperInvariant(p[0])));
+        if (baseInitials.Length == 0)
+        {
+            baseInitials = "OB";
+        }
+
+        var initials = baseInitials;
+        for (var suffix = 2; await db.ProgramAssistants.AnyAsync(p => p.Initials == initials); suffix++)
+        {
+            initials = $"{baseInitials}{suffix}";
+        }
+
+        var observer = new ProgramAssistant
+        {
+            FirstName = first,
+            LastName = last,
+            Initials = initials,
+            ApplicationUserId = applicationUserId,
+        };
+        db.ProgramAssistants.Add(observer);
+        await db.SaveChangesAsync();
+
+        return observer.ProgramAssistantId;
+
+        // An email address is a username, not a name: initials taken from it are meaningless.
+        static string? Pick(string? candidate)
+        {
+            var trimmed = candidate?.Trim();
+            return string.IsNullOrEmpty(trimmed) || trimmed.Contains('@') ? null : trimmed;
+        }
+    }
+
+    // GA and Dept Head only; the caller enforces that. Rule 8 is re-run for the new observer,
+    // because moving an observation can put someone in two rooms at once just as a claim can.
+    public async Task<SchedulingResult> ReassignAsync(int sessionId, int newProgramAssistantId, DateTime now)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+
+        var observation = await db.Observations
+            .Include(o => o.TutoringSession)
+            .FirstOrDefaultAsync(o => o.TutoringSessionId == sessionId && o.Status == ObservationStatus.Scheduled);
+
+        if (observation?.TutoringSession is not { } session)
+        {
+            return new SchedulingResult(false, "There is no scheduled observation on this appointment.");
+        }
+
+        var clash = await db.Observations.AnyAsync(o =>
+            o.ProgramAssistantId == newProgramAssistantId
+            && o.Status == ObservationStatus.Scheduled
+            && o.TutoringSessionId != sessionId
+            && o.TutoringSession != null
+            && o.TutoringSession.StartsAt < session.EndsAt
+            && session.StartsAt < o.TutoringSession.EndsAt);
+
+        if (clash)
+        {
+            return new SchedulingResult(false, "That observer already has an observation at this time.");
+        }
+
+        observation.ProgramAssistantId = newProgramAssistantId;
+        await db.SaveChangesAsync();
+
+        return new SchedulingResult(true, null);
+    }
+
+    public Task<SchedulingResult> CancelAsync(int sessionId, string reason, DateTime now) =>
+        CloseAsync(sessionId, ObservationStatus.Canceled, reason, now, requireStarted: false);
+
+    public Task<SchedulingResult> MarkNoShowAsync(int sessionId, DateTime now) =>
+        CloseAsync(sessionId, ObservationStatus.NoShow, null, now, requireStarted: true);
+
+    public Task<SchedulingResult> CompleteAsync(int sessionId, DateTime now) =>
+        CloseAsync(sessionId, ObservationStatus.Completed, null, now, requireStarted: true);
+
+    // All three end states are terminal. Cancel and no-show hand the observation number back, so
+    // the next claim on that tutor picks it up again; only a completed observation keeps one.
+    private async Task<SchedulingResult> CloseAsync(
+        int sessionId, ObservationStatus target, string? reason, DateTime now, bool requireStarted)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+
+        var observation = await db.Observations
+            .Include(o => o.TutoringSession)
+            .FirstOrDefaultAsync(o => o.TutoringSessionId == sessionId && o.Status == ObservationStatus.Scheduled);
+
+        if (observation is null)
+        {
+            return new SchedulingResult(false, "There is no scheduled observation on this appointment.");
+        }
+        if (target == ObservationStatus.Canceled && string.IsNullOrWhiteSpace(reason))
+        {
+            return new SchedulingResult(false, "Give a reason for cancelling.");
+        }
+        if (requireStarted && observation.TutoringSession is { } session && now < session.StartsAt)
+        {
+            return new SchedulingResult(false, "This appointment has not started yet.");
+        }
+
+        observation.Status = target;
+
+        if (target == ObservationStatus.Completed)
+        {
+            observation.CompletedDate = now;
+        }
+        else
+        {
+            observation.ObservationNumber = null;
+            if (target == ObservationStatus.Canceled)
+            {
+                observation.Notes = reason;
+            }
+        }
+
+        await db.SaveChangesAsync();
+        return new SchedulingResult(true, null);
+    }
+
+    // TrackingService scopes every query by semester, so a claim with no SemesterId is invisible to
+    // the grid and to the two-per-semester count. Resolved from the session's own date rather than
+    // today, which matters for an appointment booked across a semester boundary.
+    private static async Task<int?> SemesterForAsync(ApplicationDbContext db, DateTime date)
+    {
+        var semesters = await db.Semesters.AsNoTracking().OrderByDescending(s => s.StartDate).ToListAsync();
+        return (semesters.FirstOrDefault(s => s.StartDate <= date && date <= s.EndDate)
+                ?? semesters.FirstOrDefault(s => s.StartDate <= date)
+                ?? semesters.FirstOrDefault())?.SemesterId;
+    }
+
+    // The rules work on the same TutorRow the tracking grid uses, so both count observations
+    // the same way: completed only, numbered 1 and 2.
+    private static async Task<TutorRow?> BuildTutorRowAsync(ApplicationDbContext db, int tutorId)
+    {
+        var tutor = await db.Tutors.AsNoTracking().FirstOrDefaultAsync(t => t.TutorId == tutorId);
+        if (tutor is null)
+        {
+            return null;
+        }
+
+        var completed = await db.Observations.AsNoTracking()
+            .Where(o => o.TutorId == tutorId && o.Status == ObservationStatus.Completed)
+            .Select(o => new { o.ObservationNumber, o.CompletedDate })
+            .ToListAsync();
+
+        return new TutorRow
+        {
+            Id = tutor.TutorId,
+            LastName = tutor.LastName,
+            FirstName = tutor.FirstName,
+            User = tutor.User,
+            Status = tutor.Status,
+            Observ1 = completed.FirstOrDefault(c => c.ObservationNumber == 1)?.CompletedDate,
+            Observ2 = completed.FirstOrDefault(c => c.ObservationNumber == 2)?.CompletedDate,
+        };
+    }
+}

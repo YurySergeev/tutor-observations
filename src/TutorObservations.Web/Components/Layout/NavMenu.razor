@@ -43,6 +43,20 @@
             </NavLink>
         </div>
 
+        <AuthorizeView Roles="@Roles.Staff">
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="observe">
+                    <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> Find a Session
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="my-availability">
+                    <span class="bi bi-calendar-nav-menu" aria-hidden="true"></span> My Availability
+                </NavLink>
+            </div>
+        </AuthorizeView>
+
         <AuthorizeView Roles="@Roles.Admins">
             <div class="nav-item px-3">
                 <NavLink class="nav-link" href="import">

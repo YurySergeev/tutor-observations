@@ -43,7 +43,6 @@
         <div class="d-flex gap-5 mb-3" style="font-size:1.1rem">
             <span><b style="font-size:1.4rem">@preview.ToAdd</b> new</span>
             <span><b style="font-size:1.4rem">@preview.ToUpdate</b> changed</span>
-            <span><b style="font-size:1.4rem">@preview.ToCancel</b> to cancel</span>
             <span><b style="font-size:1.4rem">@preview.Unchanged</b> unchanged</span>
         </div>
 
@@ -52,6 +51,29 @@
             <div class="alert alert-warning">
                 No tutor in the roster matches these usernames, so those rows were skipped:
                 <b>@string.Join(", ", preview.UnmatchedTutors)</b>
+            </div>
+        }
+
+        @if (preview.MissingFromExport.Count > 0)
+        {
+            <div class="alert alert-secondary">
+                <p class="mb-2">
+                    <b>@preview.MissingFromExport.Count</b> saved
+                    @(preview.MissingFromExport.Count == 1 ? "appointment is" : "appointments are")
+                    on the days this file covers but not in it. Importing will <b>not</b> cancel them,
+                    in case this export covers only part of a day. Cancel any that Navigate really dropped
+                    from <a href="observe">Find a Session</a>.
+                </p>
+                <ul class="mb-0">
+                    @foreach (var missing in preview.MissingFromExport.Take(10))
+                    {
+                        <li>@missing</li>
+                    }
+                </ul>
+                @if (preview.MissingFromExport.Count > 10)
+                {
+                    <div>&hellip;and @(preview.MissingFromExport.Count - 10) more.</div>
+                }
             </div>
         }
 
@@ -132,8 +154,8 @@
         busy = true;
         try
         {
-            var (added, updated, cancelled) = await Importer.ApplyAsync(preview);
-            message = $"Imported: {added} added, {updated} updated, {cancelled} cancelled.";
+            var (added, updated) = await Importer.ApplyAsync(preview);
+            message = $"Imported: {added} added, {updated} updated. Nothing was cancelled.";
             preview = null;
         }
         catch (Exception ex)

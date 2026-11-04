@@ -60,6 +60,19 @@ public static class ObservationRules
         return latest is null || latest.Value.Date <= today.Date.AddDays(-DaysBetweenObservations);
     }
 
+    // Whether this tutor may be observed on a given date. CanBeScheduled asks about today, which is
+    // right for the tracking grid; this measures the 14-day gap against the date of the session being
+    // claimed, so a future slot that clears the gap is bookable even when today does not.
+    public static bool CanBeObservedOn(TutorRow t, DateTime sessionDate)
+    {
+        if (IsProgramAssistant(t) || t.ObsCount >= RequiredObservations)
+        {
+            return false;
+        }
+        var latest = new[] { t.Observ1, t.Observ2 }.Max();
+        return latest is null || latest.Value.Date <= sessionDate.Date.AddDays(-DaysBetweenObservations);
+    }
+
     public static IEnumerable<TutorRow> Apply(string? filter, IEnumerable<TutorRow> tutors, DateTime today) => filter switch
     {
         NewAll => tutors.Where(IsNew),

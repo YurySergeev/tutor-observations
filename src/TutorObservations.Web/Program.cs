@@ -74,6 +74,8 @@ builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSe
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<TutorObservations.Web.Data.Tracking.TrackingService>();
 builder.Services.AddScoped<TutorObservations.Web.Data.AppointmentImporter>();
+builder.Services.AddScoped<TutorObservations.Web.Data.Scheduling.SchedulingService>();
+builder.Services.AddScoped<TutorObservations.Web.Data.Scheduling.AvailabilityService>();
 
 if (!builder.Environment.IsDevelopment())
 {

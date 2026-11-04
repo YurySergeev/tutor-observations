@@ -1,0 +1,247 @@
+@page "/observe"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = Roles.Staff)]
+
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authorization
+@using TutorObservations.Web.Data
+@using TutorObservations.Web.Data.Scheduling
+@inject SchedulingService Scheduling
+@inject TimeProvider Clock
+@inject AuthenticationStateProvider AuthState
+
+<PageTitle>Find a Session</PageTitle>
+
+<style>
+    .sess { width: 100%; border-collapse: collapse; font-size: .9rem; }
+    .sess th, .sess td { border-bottom: 1px solid #dee2e6; padding: 8px 10px; vertical-align: middle; text-align: left; }
+    .sess th { background: #f1f3f5; font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; color: #495057; }
+    .sess tr.mine { background: #e7f5ff; }
+    .sess tr.overdue { background: #fff3bf; }
+    .daybar td { background: #f8f9fa; font-weight: 600; }
+    .why { color: #868e96; font-size: .85rem; }
+    .offhours { color: #a5700f; font-size: .8rem; }
+</style>
+
+<h1>Find a Session</h1>
+<p class="text-secondary">
+    Imported appointments for the week. Claim one to observe it, then close it out afterwards.
+</p>
+
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="alert alert-danger" role="alert">@errorMessage</div>
+}
+@if (!string.IsNullOrEmpty(statusMessage))
+{
+    <div class="alert alert-success" role="status">@statusMessage</div>
+}
+
+<div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+    <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => ShiftWeek(-7)">&larr; Previous</button>
+    <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ThisWeek">This week</button>
+    <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => ShiftWeek(7)">Next &rarr;</button>
+    <span class="ms-2 fw-semibold">@weekStart.ToString("d MMM") &ndash; @weekStart.AddDays(6).ToString("d MMM yyyy")</span>
+
+    <select class="form-select form-select-sm ms-auto" style="width:auto" @bind="filter" @bind:after="Refresh">
+        <option value="@FilterClaimable">Claimable</option>
+        <option value="@FilterMine">Mine</option>
+        <option value="@FilterAll">All</option>
+    </select>
+</div>
+
+@if (rows is null)
+{
+    <p><em>Loading&hellip;</em></p>
+}
+else if (visible.Count == 0)
+{
+    <p class="text-secondary">
+        Nothing to show for this week.
+        @if (filter == FilterClaimable)
+        {
+            <text>Try <strong>All</strong> to see appointments that are not claimable and why.</text>
+        }
+    </p>
+}
+else
+{
+    <table class="sess">
+        <thead>
+            <tr>
+                <th scope="col">Time</th>
+                <th scope="col">Tutor</th>
+                <th scope="col">Course</th>
+                <th scope="col">Location</th>
+                <th scope="col">Observer</th>
+                <th scope="col"></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var day in visible.GroupBy(r => r.StartsAt.Date).OrderBy(g => g.Key))
+            {
+                <tr class="daybar"><td colspan="6">@day.Key.ToString("dddd d MMMM")</td></tr>
+
+                @foreach (var row in day.OrderBy(r => r.StartsAt))
+                {
+                    <tr class="@RowClass(row)">
+                        <td>
+                            @row.StartsAt.ToString("h:mm tt")&ndash;@row.EndsAt.ToString("h:mm tt")
+                            @if (row.Claimable && !row.FitsAvailability)
+                            {
+                                <div class="offhours">Outside your availability</div>
+                            }
+                        </td>
+                        <td>@row.TutorName</td>
+                        <td>@(row.Course ?? "—")</td>
+                        <td>@(row.Location ?? "—")</td>
+                        <td>@(row.ObserverInitials ?? "—")</td>
+                        <td class="text-end">
+                            @if (row.IsMine)
+                            {
+                                <div class="d-inline-flex gap-1 flex-wrap">
+                                    <button type="button" class="btn btn-sm btn-success"
+                                            @onclick="() => CompleteAsync(row)">Completed</button>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary"
+                                            @onclick="() => NoShowAsync(row)">No-show</button>
+                                    <button type="button" class="btn btn-sm btn-outline-danger"
+                                            @onclick="() => CancelAsync(row)">Cancel</button>
+                                </div>
+                            }
+                            else if (row.Claimable)
+                            {
+                                @if (confirmingSessionId == row.SessionId)
+                                {
+                                    <button type="button" class="btn btn-sm btn-warning"
+                                            @onclick="() => ClaimAsync(row, confirmed: true)">Claim anyway</button>
+                                    <button type="button" class="btn btn-sm btn-link"
+                                            @onclick="() => confirmingSessionId = null">Never mind</button>
+                                }
+                                else
+                                {
+                                    <button type="button" class="btn btn-sm btn-primary"
+                                            @onclick="() => ClaimAsync(row, confirmed: false)">Claim</button>
+                                }
+                            }
+                            else
+                            {
+                                <span class="why">@row.Reason</span>
+                            }
+                        </td>
+                    </tr>
+                }
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private const string FilterClaimable = "Claimable";
+    private const string FilterMine = "Mine";
+    private const string FilterAll = "All";
+
+    private List<SessionRow>? rows;
+    private List<SessionRow> visible = [];
+    private string filter = FilterClaimable;
+    private DateTime weekStart;
+    private int observerId;
+    private int? confirmingSessionId;
+    private string? errorMessage;
+    private string? statusMessage;
+
+    private DateTime Now => Clock.GetLocalNow().DateTime;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        var userId = auth.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "";
+        var displayName = auth.User.Identity?.Name ?? "";
+
+        observerId = await Scheduling.GetOrCreateObserverIdAsync(userId, displayName);
+        weekStart = StartOfWeek(Now.Date);
+        await Refresh();
+    }
+
+    // Sunday to Saturday, matching the Calendar tab of the ASC workbook.
+    private static DateTime StartOfWeek(DateTime date) => date.AddDays(-(int)date.DayOfWeek);
+
+    private void ThisWeek()
+    {
+        weekStart = StartOfWeek(Now.Date);
+        _ = Refresh();
+    }
+
+    private void ShiftWeek(int days)
+    {
+        weekStart = weekStart.AddDays(days);
+        _ = Refresh();
+    }
+
+    private async Task Refresh()
+    {
+        confirmingSessionId = null;
+        rows = await Scheduling.ListBoardAsync(observerId, weekStart, weekStart.AddDays(7), Now);
+        ApplyFilter();
+        StateHasChanged();
+    }
+
+    private void ApplyFilter() => visible = filter switch
+    {
+        FilterClaimable => rows!.Where(r => r.Claimable).ToList(),
+        FilterMine => rows!.Where(r => r.IsMine).ToList(),
+        _ => rows!,
+    };
+
+    private static string RowClass(SessionRow row) =>
+        row.IsMine && row.IsOverdue ? "mine overdue" : row.IsMine ? "mine" : "";
+
+    private async Task ClaimAsync(SessionRow row, bool confirmed)
+    {
+        errorMessage = statusMessage = null;
+
+        // Availability never blocks: it only asks once.
+        if (!confirmed && !row.FitsAvailability)
+        {
+            confirmingSessionId = row.SessionId;
+            return;
+        }
+
+        var result = await Scheduling.ClaimAsync(row.SessionId, observerId, Now);
+        Report(result, $"Claimed {row.TutorName} on {row.StartsAt:ddd d MMM} at {row.StartsAt:h:mm tt}.");
+        await Refresh();
+    }
+
+    private async Task CompleteAsync(SessionRow row)
+    {
+        errorMessage = statusMessage = null;
+        Report(await Scheduling.CompleteAsync(row.SessionId, Now), $"Marked {row.TutorName} observed.");
+        await Refresh();
+    }
+
+    private async Task NoShowAsync(SessionRow row)
+    {
+        errorMessage = statusMessage = null;
+        Report(await Scheduling.MarkNoShowAsync(row.SessionId, Now), $"Marked {row.TutorName} a no-show.");
+        await Refresh();
+    }
+
+    private async Task CancelAsync(SessionRow row)
+    {
+        errorMessage = statusMessage = null;
+        Report(await Scheduling.CancelAsync(row.SessionId, "Cancelled by the observer", Now),
+               $"Released {row.TutorName} on {row.StartsAt:ddd d MMM}.");
+        await Refresh();
+    }
+
+    private void Report(SchedulingResult result, string success)
+    {
+        if (result.Success)
+        {
+            statusMessage = success;
+        }
+        else
+        {
+            errorMessage = result.Error;
+        }
+    }
+}

@@ -40,6 +40,25 @@ public class ObservationRulesTests
     }
 
     [Fact]
+    public void Spacing_is_measured_against_the_session_date_not_today()
+    {
+        var observedTenDaysAgo = Row(null, Today.AddDays(-10));
+
+        // Blocked today: only 10 days have passed.
+        Assert.False(ObservationRules.CanBeObservedOn(observedTenDaysAgo, Today));
+
+        // Allowed 5 days out: that session is 15 days after observation 1.
+        Assert.True(ObservationRules.CanBeObservedOn(observedTenDaysAgo, Today.AddDays(5)));
+
+        // Still blocked 3 days out: only 13 days.
+        Assert.False(ObservationRules.CanBeObservedOn(observedTenDaysAgo, Today.AddDays(3)));
+
+        // PAs and finished tutors are never observable, whatever the date.
+        Assert.False(ObservationRules.CanBeObservedOn(Row(ObservationRules.StatusPa), Today.AddDays(30)));
+        Assert.False(ObservationRules.CanBeObservedOn(Row(null, Today.AddDays(-60), Today.AddDays(-40)), Today.AddDays(30)));
+    }
+
+    [Fact]
     public void Filters_match_pages_rules()
     {
         var rows = new[]

@@ -20,10 +20,10 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
 
     public DbSet<TaskAnswer> TaskAnswers => Set<TaskAnswer>();
 
-    // Scheduling: sessions imported from the Navigate CSV, observer free blocks, and claims.
+    // Scheduling: sessions imported from the Navigate CSV, and observer free blocks.
+    // A claim is an Observation with Status = Scheduled and TutoringSessionId set.
     public DbSet<TutoringSession> TutoringSessions => Set<TutoringSession>();
     public DbSet<ObserverAvailability> ObserverAvailabilities => Set<ObserverAvailability>();
-    public DbSet<ObservationClaim> ObservationClaims => Set<ObservationClaim>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -60,6 +60,24 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             o.HasIndex(x => new { x.TutorId, x.SemesterId, x.ObservationNumber })
                 .IsUnique()
                 .HasFilter("[ObservationNumber] IS NOT NULL AND [SemesterId] IS NOT NULL");
+
+            // Claim races are settled by these two. Status is stored as text, so the filter
+            // matches 'Scheduled' rather than an ordinal. Cancelling or marking a no-show
+            // leaves the filter and frees both the appointment and the tutor.
+            o.HasIndex(x => x.TutoringSessionId)
+                .IsUnique()
+                .HasFilter("[Status] = 'Scheduled' AND [TutoringSessionId] IS NOT NULL");
+            // Scoped to claims (TutoringSessionId set). Observations imported from the old
+            // workbook can legitimately have several scheduled rows per tutor across semesters,
+            // so this backstop only covers rows the scheduler created. The full
+            // one-in-flight-per-tutor rule lives in SchedulingRules.
+            o.HasIndex(x => x.TutorId)
+                .IsUnique()
+                .HasFilter("[Status] = 'Scheduled' AND [TutoringSessionId] IS NOT NULL");
+
+            o.HasOne(x => x.TutoringSession).WithMany()
+                .HasForeignKey(x => x.TutoringSessionId)
+                .OnDelete(DeleteBehavior.SetNull);
         });
 
         // One form per observation (class diagram: Observation 1 -- 0..1 ObservationForm).
@@ -72,9 +90,12 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
 
         builder.Entity<TutoringSession>().HasIndex(s => s.ExternalKey).IsUnique();
         builder.Entity<TutoringSession>().HasIndex(s => s.StartsAt);
-        builder.Entity<ObservationClaim>()
-            .HasIndex(c => c.TutoringSessionId).IsUnique().HasFilter("[Status] = 'Scheduled'");
-        builder.Entity<ObservationClaim>()
-            .HasIndex(c => new { c.TutorId, c.ObservationNumber }).IsUnique().HasFilter("[Status] = 'Scheduled'");
+
+        builder.Entity<ObserverAvailability>()
+            .HasOne(a => a.ProgramAssistant).WithMany()
+            .HasForeignKey(a => a.ProgramAssistantId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<ObserverAvailability>()
+            .HasIndex(a => new { a.ProgramAssistantId, a.Day });
     }
 }

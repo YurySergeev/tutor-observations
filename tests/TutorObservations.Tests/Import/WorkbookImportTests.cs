@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using TutorObservations.Tests;
 using TutorObservations.Web.Data;
 using TutorObservations.Web.Data.Import;
 
@@ -229,8 +230,4 @@ public sealed class ObservationWorkbookImporterTests : IDisposable
         Assert.Equal(6, await db.Observations.CountAsync());
     }
 
-    private sealed class TestDbFactory(DbContextOptions<ApplicationDbContext> options) : IDbContextFactory<ApplicationDbContext>
-    {
-        public ApplicationDbContext CreateDbContext() => new(options);
-    }
 }

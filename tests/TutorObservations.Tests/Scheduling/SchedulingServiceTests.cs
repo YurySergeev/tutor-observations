@@ -1,0 +1,311 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using TutorObservations.Web.Data;
+using TutorObservations.Web.Data.Scheduling;
+
+namespace TutorObservations.Tests.Scheduling;
+
+public class SchedulingServiceTests : IDisposable
+{
+    private static readonly DateTime Now = new(2026, 11, 3, 9, 0, 0);
+    private readonly SqliteConnection connection = new("DataSource=:memory:");
+    private readonly TestDbFactory factory;
+    private readonly SchedulingService service;
+
+    public SchedulingServiceTests()
+    {
+        connection.Open();
+        factory = new TestDbFactory(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
+        service = new SchedulingService(factory);
+
+        using var db = factory.CreateDbContext();
+        db.Database.EnsureCreated();
+
+        db.Semesters.Add(new Semester
+        {
+            SemesterId = 1, Name = "Fall 2026",
+            StartDate = new DateTime(2026, 8, 24), EndDate = new DateTime(2026, 12, 12)
+        });
+        db.Tutors.Add(new Tutor { TutorId = 1, LastName = "Tutor", FirstName = "Test", User = "ttutor" });
+        db.ProgramAssistants.Add(new ProgramAssistant { ProgramAssistantId = 5, FirstName = "Pat", LastName = "Observer", Initials = "PO" });
+        db.TutoringSessions.Add(new TutoringSession
+        {
+            Id = 10, ExternalKey = "k10", TutorId = 1,
+            StartsAt = Now.AddDays(3), EndsAt = Now.AddDays(3).AddHours(1),
+            Status = SessionStatus.Scheduled
+        });
+        db.SaveChanges();
+    }
+
+    public void Dispose()
+    {
+        connection.Dispose();
+        GC.SuppressFinalize(this);
+    }
+
+    private void AddObserver(int id, string initials)
+    {
+        using var db = factory.CreateDbContext();
+        db.ProgramAssistants.Add(new ProgramAssistant { ProgramAssistantId = id, FirstName = "Sam", LastName = "Second", Initials = initials });
+        db.SaveChanges();
+    }
+
+    [Fact]
+    public async Task Claiming_creates_a_scheduled_observation_linked_to_the_session()
+    {
+        var result = await service.ClaimAsync(sessionId: 10, programAssistantId: 5, now: Now);
+
+        Assert.True(result.Success);
+
+        await using var db = factory.CreateDbContext();
+        var observation = await db.Observations.SingleAsync();
+        Assert.Equal(10, observation.TutoringSessionId);
+        Assert.Equal(1, observation.TutorId);
+        Assert.Equal(5, observation.ProgramAssistantId);
+        Assert.Equal(ObservationStatus.Scheduled, observation.Status);
+        Assert.Equal(1, observation.ObservationNumber);
+        // Without this the tracking grid, which scopes every query by semester, never sees the claim.
+        Assert.Equal(1, observation.SemesterId);
+        Assert.Equal(Now.AddDays(3), observation.ScheduledDate);
+    }
+
+    [Fact]
+    public async Task A_session_cannot_be_claimed_twice()
+    {
+        await service.ClaimAsync(10, 5, Now);
+        AddObserver(6, "SS");
+
+        var second = await service.ClaimAsync(10, 6, Now);
+
+        Assert.False(second.Success);
+        await using var db = factory.CreateDbContext();
+        Assert.Equal(1, await db.Observations.CountAsync());
+    }
+
+    [Fact]
+    public async Task Claiming_a_session_that_does_not_exist_is_refused()
+    {
+        var result = await service.ClaimAsync(sessionId: 999, programAssistantId: 5, now: Now);
+
+        Assert.False(result.Success);
+        Assert.NotNull(result.Error);
+    }
+
+    [Fact]
+    public async Task Cancelling_frees_the_appointment_for_someone_else()
+    {
+        await service.ClaimAsync(10, 5, Now);
+
+        var cancelled = await service.CancelAsync(sessionId: 10, reason: "Double booked", now: Now);
+        Assert.True(cancelled.Success);
+
+        var reclaimed = await service.ClaimAsync(10, 5, Now);
+        Assert.True(reclaimed.Success);
+    }
+
+    [Fact]
+    public async Task Cancelling_needs_a_reason()
+    {
+        await service.ClaimAsync(10, 5, Now);
+
+        var result = await service.CancelAsync(sessionId: 10, reason: "   ", now: Now);
+
+        Assert.False(result.Success);
+    }
+
+    [Fact]
+    public async Task A_no_show_does_not_count_toward_the_two()
+    {
+        await service.ClaimAsync(10, 5, Now);
+
+        var marked = await service.MarkNoShowAsync(sessionId: 10, now: Now.AddDays(3).AddHours(1));
+        Assert.True(marked.Success);
+
+        await using var db = factory.CreateDbContext();
+        Assert.Equal(0, await db.Observations.CountAsync(o => o.Status == ObservationStatus.Completed));
+        Assert.Equal(1, await db.Observations.CountAsync(o => o.Status == ObservationStatus.NoShow));
+        // The number is handed back, so the next claim is still observation 1.
+        Assert.Null((await db.Observations.SingleAsync()).ObservationNumber);
+    }
+
+    [Fact]
+    public async Task Completing_counts_toward_the_two_and_records_the_date()
+    {
+        await service.ClaimAsync(10, 5, Now);
+        var when = Now.AddDays(3).AddHours(1);
+
+        var completed = await service.CompleteAsync(sessionId: 10, now: when);
+
+        Assert.True(completed.Success);
+        await using var db = factory.CreateDbContext();
+        var observation = await db.Observations.SingleAsync();
+        Assert.Equal(ObservationStatus.Completed, observation.Status);
+        Assert.Equal(when, observation.CompletedDate);
+        Assert.Equal(1, observation.ObservationNumber);
+    }
+
+    [Fact]
+    public async Task An_observation_cannot_be_completed_before_it_starts()
+    {
+        await service.ClaimAsync(10, 5, Now);
+
+        var tooEarly = await service.CompleteAsync(sessionId: 10, now: Now);
+
+        Assert.False(tooEarly.Success);
+        Assert.Contains("has not started", tooEarly.Error);
+    }
+
+    [Fact]
+    public async Task Closing_an_appointment_nobody_claimed_is_refused()
+    {
+        var result = await service.CancelAsync(sessionId: 10, reason: "Nothing to cancel", now: Now);
+
+        Assert.False(result.Success);
+    }
+
+    // ProgramAssistant.ApplicationUserId is a foreign key to AspNetUsers, so the account
+    // has to exist before an observer row can point at it.
+    private void AddAccount(string id, string displayName)
+    {
+        using var db = factory.CreateDbContext();
+        db.Users.Add(new ApplicationUser
+        {
+            Id = id, DisplayName = displayName,
+            UserName = $"{id}@example.com", NormalizedUserName = $"{id.ToUpperInvariant()}@EXAMPLE.COM",
+            Email = $"{id}@example.com", NormalizedEmail = $"{id.ToUpperInvariant()}@EXAMPLE.COM",
+        });
+        db.SaveChanges();
+    }
+
+    [Fact]
+    public async Task The_board_marks_a_free_appointment_claimable_and_a_taken_one_mine()
+    {
+        var from = Now.Date;
+        var to = Now.Date.AddDays(14);
+
+        var before = await service.ListBoardAsync(5, from, to, Now);
+        var row = Assert.Single(before);
+        Assert.True(row.Claimable);
+        Assert.Null(row.ObserverInitials);
+        Assert.False(row.IsMine);
+        Assert.Equal("Tutor, Test", row.TutorName);
+
+        await service.ClaimAsync(10, 5, Now);
+
+        var after = Assert.Single(await service.ListBoardAsync(5, from, to, Now));
+        Assert.False(after.Claimable);
+        Assert.True(after.IsMine);
+        Assert.Equal("PO", after.ObserverInitials);
+    }
+
+    [Fact]
+    public async Task The_board_shows_someone_elses_claim_as_taken_and_not_mine()
+    {
+        AddObserver(6, "SS");
+        await service.ClaimAsync(10, 6, Now);
+
+        var row = Assert.Single(await service.ListBoardAsync(5, Now.Date, Now.Date.AddDays(14), Now));
+
+        Assert.False(row.Claimable);
+        Assert.False(row.IsMine);
+        Assert.Equal("SS", row.ObserverInitials);
+        Assert.Equal("Someone is already observing this appointment.", row.Reason);
+    }
+
+    [Fact]
+    public async Task The_board_flags_an_appointment_outside_saved_availability()
+    {
+        var availability = new AvailabilityService(factory);
+        // The appointment is on a Friday; only Monday is free.
+        await availability.AddAsync(5, DayOfWeek.Monday, new TimeOnly(9, 0), new TimeOnly(17, 0));
+
+        var row = Assert.Single(await service.ListBoardAsync(5, Now.Date, Now.Date.AddDays(14), Now));
+
+        Assert.True(row.Claimable);          // availability never blocks
+        Assert.False(row.FitsAvailability);  // but the page warns
+    }
+
+    [Fact]
+    public async Task Initials_come_from_the_display_name_not_the_email()
+    {
+        AddAccount("user-3", "Jordan Blake");
+
+        // Callers usually pass User.Identity.Name, which is the username.
+        var id = await service.GetOrCreateObserverIdAsync("user-3", "user-3@example.com");
+
+        await using var db = factory.CreateDbContext();
+        var created = await db.ProgramAssistants.SingleAsync(p => p.ProgramAssistantId == id);
+        Assert.Equal("JB", created.Initials);
+        Assert.Equal("Jordan", created.FirstName);
+    }
+
+    [Fact]
+    public async Task An_observer_row_is_created_on_first_use_and_reused_after()
+    {
+        AddAccount("user-1", "Dana Reyes");
+
+        var first = await service.GetOrCreateObserverIdAsync("user-1", "Dana Reyes");
+        var again = await service.GetOrCreateObserverIdAsync("user-1", "Dana Reyes");
+
+        Assert.Equal(first, again);
+
+        await using var db = factory.CreateDbContext();
+        var created = await db.ProgramAssistants.SingleAsync(p => p.ApplicationUserId == "user-1");
+        Assert.Equal("DR", created.Initials);
+        Assert.Equal("Dana", created.FirstName);
+        Assert.Equal("Reyes", created.LastName);
+    }
+
+    [Fact]
+    public async Task Clashing_initials_get_a_suffix_because_the_column_is_unique()
+    {
+        AddAccount("user-2", "Paula Osei");
+
+        // ProgramAssistant 5 is "Pat Observer", initials PO.
+        var id = await service.GetOrCreateObserverIdAsync("user-2", "Paula Osei");
+
+        await using var check = factory.CreateDbContext();
+        Assert.Equal("PO2", (await check.ProgramAssistants.SingleAsync(p => p.ProgramAssistantId == id)).Initials);
+
+        await using var db = factory.CreateDbContext();
+        var created = await db.ProgramAssistants.SingleAsync(p => p.ProgramAssistantId == id);
+        Assert.Equal("PO2", created.Initials);
+    }
+
+    [Fact]
+    public async Task A_ga_cannot_reassign_into_a_time_clash()
+    {
+        AddObserver(6, "SS");
+        await using (var db = factory.CreateDbContext())
+        {
+            db.Tutors.Add(new Tutor { TutorId = 2, LastName = "Other", FirstName = "Tutor", User = "otutor" });
+            db.TutoringSessions.Add(new TutoringSession
+            {
+                Id = 11, ExternalKey = "k11", TutorId = 2,
+                StartsAt = Now.AddDays(3).AddMinutes(30), EndsAt = Now.AddDays(3).AddMinutes(90),
+                Status = SessionStatus.Scheduled
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await service.ClaimAsync(10, 5, Now);   // PA 5 takes session 10
+        await service.ClaimAsync(11, 6, Now);   // PA 6 takes session 11, which overlaps it
+
+        var result = await service.ReassignAsync(sessionId: 10, newProgramAssistantId: 6, now: Now);
+
+        Assert.False(result.Success);
+    }
+
+    [Fact]
+    public async Task Reassigning_to_a_free_observer_moves_the_observation()
+    {
+        AddObserver(6, "SS");
+        await service.ClaimAsync(10, 5, Now);
+
+        var result = await service.ReassignAsync(sessionId: 10, newProgramAssistantId: 6, now: Now);
+
+        Assert.True(result.Success);
+        await using var db = factory.CreateDbContext();
+        Assert.Equal(6, (await db.Observations.SingleAsync()).ProgramAssistantId);
+    }
+}
