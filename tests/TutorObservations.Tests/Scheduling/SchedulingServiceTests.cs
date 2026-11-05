@@ -69,7 +69,7 @@ public class SchedulingServiceTests : IDisposable
         Assert.Equal(1, observation.TutorId);
         Assert.Equal(5, observation.ProgramAssistantId);
         Assert.Equal(ObservationStatus.Scheduled, observation.Status);
-        Assert.Equal(1, observation.ObservationNumber);
+        Assert.Null(observation.ObservationNumber); // numbered when it is completed, not when claimed
         // Without this the tracking grid, which scopes every query by semester, never sees the claim.
         Assert.Equal(1, observation.SemesterId);
         Assert.Equal(Now.AddDays(3), observation.ScheduledDate);
@@ -148,6 +148,27 @@ public class SchedulingServiceTests : IDisposable
         Assert.Equal(ObservationStatus.Completed, observation.Status);
         Assert.Equal(when, observation.CompletedDate);
         Assert.Equal(1, observation.ObservationNumber);
+    }
+
+    [Fact]
+    public async Task Completing_takes_the_number_after_the_highest()
+    {
+        await using (var db = factory.CreateDbContext())
+        {
+            db.Observations.Add(new Observation
+            {
+                TutorId = 1, SemesterId = 1, ScheduledDate = new DateTime(2026, 9, 1),
+                CompletedDate = new DateTime(2026, 9, 1), ObservationNumber = 1, Status = ObservationStatus.Completed,
+            });
+            await db.SaveChangesAsync();
+        }
+        await service.ClaimAsync(10, 5, Now);
+        var claimed = ClaimedObservationId();
+
+        Assert.True((await service.CompleteAsync(claimed, Now.AddDays(3).AddHours(1))).Success);
+
+        await using var check = factory.CreateDbContext();
+        Assert.Equal(2, (await check.Observations.SingleAsync(o => o.ObservationId == claimed)).ObservationNumber);
     }
 
     [Fact]
@@ -337,6 +358,18 @@ public class SchedulingServiceTests : IDisposable
         Assert.Equal("DR", created.Initials);
         Assert.Equal("Dana", created.FirstName);
         Assert.Equal("Reyes", created.LastName);
+    }
+
+    [Fact]
+    public async Task A_sign_in_for_an_account_that_no_longer_exists_gets_no_observer_row()
+    {
+        // A cookie for a deleted account, or one from another local database: no AspNetUsers row.
+        // This used to fail on the ProgramAssistants -> AspNetUsers foreign key.
+        var id = await service.GetOrCreateObserverIdAsync("gone-user", "ga@example.com");
+
+        Assert.Null(id);
+        await using var db = factory.CreateDbContext();
+        Assert.False(await db.ProgramAssistants.AnyAsync(p => p.ApplicationUserId == "gone-user"));
     }
 
     [Fact]

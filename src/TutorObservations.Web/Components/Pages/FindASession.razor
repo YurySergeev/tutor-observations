@@ -9,8 +9,9 @@
 @inject SchedulingService Scheduling
 @inject TimeProvider Clock
 @inject AuthenticationStateProvider AuthState
+@inject NavigationManager Navigation
 
-<PageTitle>Find a Session</PageTitle>
+<PageTitle>Find a Session · Tutoring Observation Platform</PageTitle>
 
 <style>
     .sess { width: 100%; border-collapse: collapse; font-size: .9rem; }
@@ -148,7 +149,14 @@ else
         var userId = auth.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "";
         var displayName = auth.User.Identity?.Name ?? "";
 
-        observerId = await Scheduling.GetOrCreateObserverIdAsync(userId, displayName);
+        if (await Scheduling.GetOrCreateObserverIdAsync(userId, displayName) is not { } id)
+        {
+            // The account behind this sign-in no longer exists: sign in again.
+            Navigation.NavigateTo("Account/Login", forceLoad: true);
+            return;
+        }
+
+        observerId = id;
         weekStart = StartOfWeek(Now.Date);
         await Refresh();
     }

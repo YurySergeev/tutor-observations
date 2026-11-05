@@ -9,8 +9,9 @@
 
 @inject UserManager<ApplicationUser> UserManager
 @inject NavigationManager NavigationManager
+@inject IConfiguration Configuration
 
-<PageTitle>Users</PageTitle>
+<PageTitle>Users · Tutoring Observation Platform</PageTitle>
 
 <h1>Users</h1>
 <p class="text-secondary">
@@ -28,7 +29,7 @@
 @if (passwordLink is not null)
 {
     <div class="alert alert-info">
-        <p class="mb-2">Send this link to <strong>@passwordLinkFor</strong>. They open it, enter their email and choose a password. It works once and expires in 24 hours.</p>
+        <p class="mb-2">Send this link to <strong>@passwordLinkFor</strong>. They open it, enter their email and choose a password. It works once and expires in @PasswordLinkExpiry.</p>
         <input class="form-control" readonly value="@passwordLink" aria-label="Password link" onclick="this.select()" />
     </div>
 }
@@ -124,6 +125,13 @@
     private string? errorMessage;
     private string? passwordLink;
     private string? passwordLinkFor;
+
+    // Same setting Program.cs gives the token provider, so the page never promises a different lifetime.
+    private string PasswordLinkExpiry => Configuration.GetValue("Identity:PasswordLinkDays", 3) switch
+    {
+        1 => "1 day",
+        var days => $"{days} days",
+    };
 
     protected override async Task OnInitializedAsync()
     {

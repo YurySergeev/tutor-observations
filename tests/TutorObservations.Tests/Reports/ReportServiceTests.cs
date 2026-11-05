@@ -19,7 +19,7 @@ public class ReportServiceTests : IDisposable
         connection.Open();
         factory = new TestDbFactory(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
         var clock = new FakeTimeProvider(new DateTimeOffset(Today, TimeSpan.Zero));
-        reports = new ReportService(factory, new TrackingService(factory, clock));
+        reports = new ReportService(factory, new TrackingService(factory, clock), clock);
 
         using var db = factory.CreateDbContext();
         db.Database.EnsureCreated();

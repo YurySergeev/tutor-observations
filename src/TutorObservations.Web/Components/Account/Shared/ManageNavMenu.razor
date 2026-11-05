@@ -8,9 +8,6 @@
         <NavLink class="nav-link" href="Account/Manage" Match="NavLinkMatch.All">Profile</NavLink>
     </li>
     <li class="nav-item">
-        <NavLink class="nav-link" href="Account/Manage/Email">Email</NavLink>
-    </li>
-    <li class="nav-item">
         <NavLink class="nav-link" href="Account/Manage/ChangePassword">Password</NavLink>
     </li>
     @if (hasExternalLogins)
@@ -25,9 +22,7 @@
     <li class="nav-item">
         <NavLink class="nav-link" href="Account/Manage/Passkeys">Passkeys</NavLink>
     </li>
-    <li class="nav-item">
-        <NavLink class="nav-link" href="Account/Manage/PersonalData">Personal data</NavLink>
-    </li>
+    @* Email and Personal data are left out: both rely on sending email, and there is no email service. *@
 </ul>
 
 @code {

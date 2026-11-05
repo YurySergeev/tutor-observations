@@ -13,8 +13,9 @@
 @inject ILogger<ObservationCalendar> Logger
 @inject IJSRuntime JS
 @inject AuthenticationStateProvider AuthState
+@inject NavigationManager Navigation
 
-<PageTitle>Observation Calendar</PageTitle>
+<PageTitle>Observation Calendar · Tutoring Observation Platform</PageTitle>
 
 <h1>Observation Calendar</h1>
 <p class="text-secondary">
@@ -313,10 +314,16 @@
         month = new DateTime(Today.Year, Today.Month, 1);
 
         var auth = await AuthState.GetAuthenticationStateAsync();
-        observerId = await Scheduling.GetOrCreateObserverIdAsync(
-            auth.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "",
-            auth.User.Identity?.Name ?? "");
+        if (await Scheduling.GetOrCreateObserverIdAsync(
+                auth.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "",
+                auth.User.Identity?.Name ?? "") is not { } id)
+        {
+            // The account behind this sign-in no longer exists: sign in again.
+            Navigation.NavigateTo("Account/Login", forceLoad: true);
+            return;
+        }
 
+        observerId = id;
         await LoadEvents();
     }
 

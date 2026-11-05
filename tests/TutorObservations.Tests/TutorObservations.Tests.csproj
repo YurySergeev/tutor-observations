@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\TutorObservations.Web\TutorObservations.Web.csproj" />
+    <ProjectReference Include="..\..\tools\TutorObservations.DemoData\TutorObservations.DemoData.csproj" />
   </ItemGroup>
 
 </Project>

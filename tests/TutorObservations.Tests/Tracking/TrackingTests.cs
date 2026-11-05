@@ -118,6 +118,10 @@ public sealed class TrackingServiceTests : IDisposable
         return row;
     }
 
+    // Submits a brand-new observation's form (no booking behind it), as Observe now does.
+    private Task<SavedForm> SubmitNewAsync(int tutorId, DateTime when) =>
+        service.SaveFormAsync(tutorId, null, new ObservationForm { ObservedAt = when }, FormStatus.Submitted, null, null, null);
+
     [Fact]
     public async Task Grid_dates_create_completed_observations()
     {
@@ -169,6 +173,25 @@ public sealed class TrackingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task The_grid_counts_every_completed_observation()
+    {
+        var row = await AddAsync("ivy", new DateTime(2026, 9, 1), new DateTime(2026, 9, 20));
+        await using (var db = Db())
+        {
+            db.Observations.Add(new Observation
+            {
+                TutorId = row.Id, SemesterId = semesterId, ScheduledDate = new DateTime(2026, 10, 10),
+                CompletedDate = new DateTime(2026, 10, 10), ObservationNumber = 3, Status = ObservationStatus.Completed,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var read = Assert.Single(await service.GetRowsAsync());
+        Assert.Equal(3, read.CompletedCount);
+        Assert.Equal(2, read.ObsCount); // the requirement count used by the rules stays 0-2
+    }
+
+    [Fact]
     public async Task Rejects_duplicate_usernames_and_backwards_dates()
     {
         await AddAsync("dee");
@@ -190,20 +213,24 @@ public sealed class TrackingServiceTests : IDisposable
             await db.SaveChangesAsync();
         }
 
-        var form = await service.LoadFormAsync(row.Id, 1);
+        var tabs = await service.ListFormTabsAsync(row.Id);
+        var loaded = await service.LoadFormAsync(row.Id, tabs.NextOpenObservationId);
+        var form = loaded.Form;
         Assert.Equal(new DateTime(2026, 10, 20, 15, 0, 0), form.ObservedAt); // pre-filled from the schedule
         form.Summary = "Notes";
         form.Scores.Add(new EvalScore { Category = "Independent Learning", Rating = 4 });
         form.Tasks.Add(new TaskAnswer { Question = "Recap the session?", Answer = "Yes" });
 
-        await service.SaveFormAsync(row.Id, 1, form, FormStatus.Draft, "user-1", "pa@kent.edu");
+        var saved = await service.SaveFormAsync(row.Id, loaded.ObservationId, form, FormStatus.Draft, "user-1", "pa@kent.edu", null);
         Assert.Null((await service.GetRowsAsync()).Single().Observ1); // a draft does not complete it
+        Assert.Null(saved.ObservationNumber);                            // and has no number yet
 
-        form = await service.LoadFormAsync(row.Id, 1);
+        loaded = await service.LoadFormAsync(row.Id, saved.ObservationId);
+        form = loaded.Form;
         Assert.Equal("Notes", form.Summary);
         Assert.Equal(4, Assert.Single(form.Scores).Rating);
         Assert.Equal("Yes", Assert.Single(form.Tasks).Answer);
-        await service.SaveFormAsync(row.Id, 1, form, FormStatus.Submitted, "user-1", "pa@kent.edu");
+        await service.SaveFormAsync(row.Id, saved.ObservationId, form, FormStatus.Submitted, "user-1", "pa@kent.edu", null);
 
         Assert.Equal(new DateTime(2026, 10, 20), (await service.GetRowsAsync()).Single().Observ1);
         await using var check = Db();
@@ -212,23 +239,21 @@ public sealed class TrackingServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Observation_2_form_needs_observation_1_first()
+    public async Task Submitted_forms_are_numbered_in_completion_order()
     {
         var row = await AddAsync("gus");
-        var form = await service.LoadFormAsync(row.Id, 2);
-        form.ObservedAt = new DateTime(2026, 10, 20, 10, 0, 0);
 
-        var ex = await Assert.ThrowsAsync<TrackingException>(() => service.SaveFormAsync(row.Id, 2, form, FormStatus.Submitted, null, null));
-        Assert.Contains("Observation 1", ex.Message);
+        var first = await SubmitNewAsync(row.Id, new DateTime(2026, 10, 1, 10, 0, 0));
+        var second = await SubmitNewAsync(row.Id, new DateTime(2026, 10, 20, 10, 0, 0));
+
+        Assert.Equal(((int?)1, (int?)2), (first.ObservationNumber, second.ObservationNumber));
     }
 
     [Fact]
     public async Task Cannot_clear_a_date_that_has_a_submitted_form()
     {
         var row = await AddAsync("hal");
-        var form = await service.LoadFormAsync(row.Id, 1);
-        form.ObservedAt = new DateTime(2026, 10, 1, 10, 0, 0);
-        await service.SaveFormAsync(row.Id, 1, form, FormStatus.Submitted, null, null);
+        await SubmitNewAsync(row.Id, new DateTime(2026, 10, 1, 10, 0, 0));
 
         row = (await service.GetRowsAsync()).Single();
         row.Observ1 = null;

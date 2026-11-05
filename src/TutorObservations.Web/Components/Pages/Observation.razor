@@ -4,7 +4,7 @@
 @inject TrackingService Tracking
 @inject TimeProvider Clock
 
-<PageTitle>Observation Tracking</PageTitle>
+<PageTitle>Observation Tracking · Tutoring Observation Platform</PageTitle>
 
 <style>
     /* Let long text wrap instead of ending in "..." */
@@ -91,15 +91,15 @@
             </EditTemplate>
         </RadzenDataGridColumn>
 
-        <RadzenDataGridColumn TItem="TutorRow" Property="ObsCount" Title="Observations" Width="170px">
+        <RadzenDataGridColumn TItem="TutorRow" Property="CompletedCount" Title="Observations" Width="170px">
             <Template Context="obs">
                 @if (obs.Status != "PA")
                 {
-                    @if (obs.ObsCount == 2)
+                    @if (obs.CompletedCount >= 2)
                     {
-                        <RadzenBadge BadgeStyle="BadgeStyle.Success" Text="2 Complete Obs." />
+                        <RadzenBadge BadgeStyle="BadgeStyle.Success" Text="@($"{obs.CompletedCount} Complete Obs.")" />
                     }
-                    else if (obs.ObsCount == 1)
+                    else if (obs.CompletedCount == 1)
                     {
                         <RadzenBadge BadgeStyle="BadgeStyle.Warning" Text="1 Complete Obs." />
                     }

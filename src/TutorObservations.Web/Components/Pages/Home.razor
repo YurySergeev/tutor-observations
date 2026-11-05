@@ -1,19 +1,40 @@
 @page "/"
+@using TutorObservations.Web.Data
 
-<PageTitle>Tutor Observations</PageTitle>
+<PageTitle>Tutoring Observation Platform</PageTitle>
 
-<h1>Tutor Observations</h1>
+<h1>Tutoring Observation Platform</h1>
 
 <p class="lead" style="max-width:62ch">
-    Tutor Observations replaces the spreadsheet the Academic Success Center has used to plan and
+    The Tutoring Observation Platform replaces the spreadsheet the Academic Success Center has used to plan and
     record tutor observations. It holds the tutor roster, the appointments imported from Navigate,
     and every observation in one place &mdash; so you can see who still needs observing and claim a
     session without anyone editing a shared file.
 </p>
 
+<AuthorizeView Roles="@Roles.Staff">
+    <a class="btn btn-primary" href="observe-now">Observe now</a>
+</AuthorizeView>
+
 <h2 class="h4 mt-5">What you can do here</h2>
 
 <div class="row g-3 mt-1">
+
+    <div class="col-md-6">
+        <div class="card h-100 position-relative">
+            <div class="card-body">
+                <h3 class="h6 card-title">
+                    <a class="stretched-link" href="observe-now">Observe Now</a>
+                </h3>
+                <span class="badge text-bg-light mb-2">Program Assistants and above</span>
+                <p class="card-text small mb-0">
+                    Log an observation of any tutor right now, without claiming an appointment first.
+                    Pick the tutor and the form opens dated now. Tutors can have more than two
+                    observations; they are numbered in the order they are completed.
+                </p>
+            </div>
+        </div>
+    </div>
 
     <div class="col-md-6">
         <div class="card h-100 position-relative">

@@ -43,10 +43,17 @@ builder.Services.ConfigureApplicationCookie(options =>
     options.SlidingExpiration = true;
 });
 
-// Database. The connection string comes from appsettings.Development.json locally
-// and from the ConnectionStrings__DefaultConnection environment variable when hosted.
+// Re-check the account behind a sign-in cookie at most a minute after it was last checked
+// (the default is 30 minutes). A cookie for a deleted account, or one from another local
+// database, is then rejected on the next page load instead of reaching pages that need the account.
+builder.Services.Configure<SecurityStampValidatorOptions>(o => o.ValidationInterval = TimeSpan.FromMinutes(1));
+
+// Database. Locally the connection string is a user-secret (see "Run it locally" in the README);
+// when hosted it comes from the ConnectionStrings__DefaultConnection environment variable.
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
+    ?? throw new InvalidOperationException(
+        "Connection string 'DefaultConnection' not found. Locally, set it with: dotnet user-secrets set " +
+        "\"ConnectionStrings:DefaultConnection\" \"<connection string>\" --project src/TutorObservations.Web (see the README).");
 
 // Blazor Server: pages inject IDbContextFactory<ApplicationDbContext> and create a short-lived
 // context per operation (await using var db = await DbFactory.CreateDbContextAsync();).
@@ -69,9 +76,19 @@ builder.Services.AddIdentityCore<ApplicationUser>(options =>
     .AddSignInManager()
     .AddDefaultTokenProviders();
 
+// One-time password links (Users page) stay valid this many days. There is no email service, so a
+// GA copies the link and sends it by hand; 3 days covers a weekend.
+builder.Services.Configure<DataProtectionTokenProviderOptions>(o =>
+    o.TokenLifespan = TimeSpan.FromDays(builder.Configuration.GetValue("Identity:PasswordLinkDays", 3)));
+
 builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSender>();
 
+// Liveness only. Deliberately no database check: probes would keep the free Azure SQL
+// database awake and use up its free allowance.
+builder.Services.AddHealthChecks();
+
 // Tracking roster, observations and forms (pages call this instead of the DbContext).
+// In the container, local time is UTC unless TZ is set. Azure sets TZ=America/New_York.
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<TutorObservations.Web.Data.Tracking.TrackingService>();
 builder.Services.AddScoped<TutorObservations.Web.Data.AppointmentImporter>();
@@ -136,6 +153,7 @@ app.MapRazorComponents<App>()
 // Add additional endpoints required by the Identity /Account Razor components.
 app.MapAdditionalIdentityEndpoints();
 app.MapReportEndpoints();
+app.MapHealthChecks("/healthz").AllowAnonymous();
 
 app.Run();
 

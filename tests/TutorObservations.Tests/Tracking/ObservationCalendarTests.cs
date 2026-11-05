@@ -108,9 +108,10 @@ public sealed class ObservationCalendarTests : IDisposable
         var entries = await service.GetCalendarEventsAsync(new(2026, 10, 1), new(2026, 11, 1));
         Assert.Equal(new DateTime(2026, 10, 5), Assert.Single(entries).Date);
 
-        var form = await service.LoadFormAsync(row.Id, 1);
-        form.ObservedAt = new(2026, 10, 6, 13, 0, 0);
-        await service.SaveFormAsync(row.Id, 1, form, FormStatus.Submitted, "test-observer", "Example PA");
+        var tabs = await service.ListFormTabsAsync(row.Id);
+        var loaded = await service.LoadFormAsync(row.Id, tabs.Tabs[0].ObservationId); // Observation 1, from the grid date
+        loaded.Form.ObservedAt = new(2026, 10, 6, 13, 0, 0);
+        await service.SaveFormAsync(row.Id, loaded.ObservationId, loaded.Form, FormStatus.Submitted, "test-observer", "Example PA", null);
 
         var refreshed = Assert.Single(await service.GetCalendarEventsAsync(new(2026, 10, 1), new(2026, 11, 1)));
         Assert.Equal(new DateTime(2026, 10, 6, 13, 0, 0), refreshed.Date);

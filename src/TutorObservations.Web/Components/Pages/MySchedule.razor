@@ -10,8 +10,9 @@
 @inject AvailabilityService Availability
 @inject TimeProvider Clock
 @inject AuthenticationStateProvider AuthState
+@inject NavigationManager Navigation
 
-<PageTitle>My Schedule</PageTitle>
+<PageTitle>My Schedule · Tutoring Observation Platform</PageTitle>
 
 <style>
     .mine { width: 100%; border-collapse: collapse; font-size: .92rem; }
@@ -226,10 +227,16 @@ else if (blocks is not null)
     protected override async Task OnInitializedAsync()
     {
         var auth = await AuthState.GetAuthenticationStateAsync();
-        observerId = await Scheduling.GetOrCreateObserverIdAsync(
-            auth.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "",
-            auth.User.Identity?.Name ?? "");
+        if (await Scheduling.GetOrCreateObserverIdAsync(
+                auth.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "",
+                auth.User.Identity?.Name ?? "") is not { } id)
+        {
+            // The account behind this sign-in no longer exists: sign in again.
+            Navigation.NavigateTo("Account/Login", forceLoad: true);
+            return;
+        }
 
+        observerId = id;
         await LoadAsync();
     }
 

@@ -5,4 +5,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/TutorObservations.Tests/TutorObservations.Tests.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/TutorObservations.DemoData/TutorObservations.DemoData.csproj" />
+  </Folder>
 </Solution>

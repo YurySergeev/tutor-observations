@@ -26,7 +26,7 @@ public sealed class ImportPlan
 //                           blank -> Scheduled (no outcome recorded yet)
 //  * Observ 1 / Observ 2 dates on the Tracking tab are the official record. A date with no matching
 //    completed scheduling row either marks that day's row as Completed or adds a Completed observation.
-//  * Completed observations are numbered 1 and 2 per tutor in date order.
+//  * Completed observations are numbered 1, 2, 3, ... per tutor in date order (ObservationNumbering).
 public static partial class ImportPlanBuilder
 {
     public static ImportPlan Build(ParsedWorkbook parsed, ImportOptions options)
@@ -241,11 +241,7 @@ public static partial class ImportPlanBuilder
                 .ToList();
             for (var i = 0; i < completed.Count; i++)
             {
-                completed[i].ObservationNumber = i < 2 ? i + 1 : null;
-            }
-            if (completed.Count > 2)
-            {
-                plan.Report.Warn("Tracking", $"'{tutor.TutorName}' has {completed.Count} completed observations; only the first two are numbered.");
+                completed[i].ObservationNumber = i + 1;
             }
         }
     }

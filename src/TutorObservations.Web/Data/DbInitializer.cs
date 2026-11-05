@@ -110,8 +110,15 @@ public static class DbInitializer
     {
         var password = config["DevAccounts:Password"];
         var accounts = config.GetSection("DevAccounts:Users").Get<DevAccount[]>();
-        if (string.IsNullOrWhiteSpace(password) || accounts is null || accounts.Length == 0)
+        if (accounts is null || accounts.Length == 0)
         {
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(password))
+        {
+            // The password is a user-secret, so it never sits in the repo.
+            logger.LogInformation(
+                "Dev accounts not created: set DevAccounts:Password with dotnet user-secrets (see the README).");
             return;
         }
 
