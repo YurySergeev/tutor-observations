@@ -14,6 +14,7 @@ public sealed class TutorRow
     public DateTime? Observ1 { get; set; }
     public DateTime? Observ2 { get; set; }
     public string StaffNotes { get; set; } = "";
+    public int CompletedCount { get; set; }      // every completed observation this semester (1, 2, 3, ...)
 
     public string TutorName => string.IsNullOrWhiteSpace(FirstName) ? LastName : $"{LastName}, {FirstName}";
     public int ObsCount => (Observ1 != null ? 1 : 0) + (Observ2 != null ? 1 : 0);

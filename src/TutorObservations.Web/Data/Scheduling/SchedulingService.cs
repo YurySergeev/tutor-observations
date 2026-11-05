@@ -87,7 +87,6 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
             TutoringSessionId = session.Id,
             SemesterId = await SemesterForAsync(db, session.StartsAt),
             ScheduledDate = session.StartsAt,
-            ObservationNumber = decision.ObservationNumber,
             Status = ObservationStatus.Scheduled,
         });
 
@@ -221,7 +220,11 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
     // Observers are identified by ProgramAssistantId everywhere, but GAs and Dept Heads may have
     // no roster row. The first time such a person uses the scheduler, give them one. Initials are
     // uniquely indexed, so a clash falls back to appending a number.
-    public async Task<int> GetOrCreateObserverIdAsync(string applicationUserId, string displayName)
+    //
+    // Returns null when no account has this id: it was deleted while its sign-in cookie was still
+    // valid, or the cookie came from another local database. Pages send the person to Login then,
+    // instead of failing on the ProgramAssistants -> AspNetUsers foreign key.
+    public async Task<int?> GetOrCreateObserverIdAsync(string applicationUserId, string displayName)
     {
         await using var db = await factory.CreateDbContextAsync();
 
@@ -232,14 +235,18 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
             return existing.ProgramAssistantId;
         }
 
+        var account = await db.Users
+            .Where(u => u.Id == applicationUserId)
+            .Select(u => new { u.DisplayName })
+            .FirstOrDefaultAsync();
+        if (account is null)
+        {
+            return null;
+        }
+
         // Prefer the account's DisplayName. Callers usually pass User.Identity.Name, which is the
         // username, so "ga@example.com" would otherwise become the initials "GC".
-        var stored = await db.Users
-            .Where(u => u.Id == applicationUserId)
-            .Select(u => u.DisplayName)
-            .FirstOrDefaultAsync();
-
-        var name = Pick(stored) ?? Pick(displayName) ?? "Observer";
+        var name = Pick(account.DisplayName) ?? Pick(displayName) ?? "Observer";
         var parts = name.Split([' ', ',', '.'], StringSplitOptions.RemoveEmptyEntries);
         var first = parts.Length > 1 ? parts[0] : name;
         var last = parts.Length > 1 ? parts[^1] : "";
@@ -360,8 +367,8 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
     public Task<SchedulingResult> CompleteAsync(int observationId, DateTime now) =>
         CloseAsync(observationId, ObservationStatus.Completed, null, now, requireStarted: true);
 
-    // All three end states are terminal. Cancel and no-show hand the observation number back, so
-    // the next claim on that tutor picks it up again; only a completed observation keeps one.
+    // All three end states are terminal. Completing gives the observation its number (highest + 1,
+    // see ObservationNumbering); cancel and no-show leave it without one.
     private async Task<SchedulingResult> CloseAsync(
         int observationId, ObservationStatus target, string? reason, DateTime now, bool requireStarted)
     {
@@ -392,6 +399,7 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
         if (target == ObservationStatus.Completed)
         {
             observation.CompletedDate = now;
+            observation.ObservationNumber ??= await ObservationNumbering.NextAsync(db, observation.TutorId, observation.SemesterId);
         }
         else
         {

@@ -5,7 +5,7 @@
 
 <div class="top-row ps-3 navbar navbar-dark">
     <div class="container-fluid">
-        <a class="navbar-brand" href="">TutorObservations.Web</a>
+        <a class="navbar-brand" href="">Tutoring Observation Platform</a>
     </div>
 </div>
 
@@ -37,13 +37,13 @@
             </NavLink>
         </div>
 
-        <div class="nav-item px-3">
-            <NavLink class="nav-link" href="auth">
-                <span class="bi bi-lock-nav-menu" aria-hidden="true"></span> Auth Required
-            </NavLink>
-        </div>
-
         <AuthorizeView Roles="@Roles.Staff">
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="observe-now">
+                    <span class="bi bi-plus-square-fill-nav-menu" aria-hidden="true"></span> Observe Now
+                </NavLink>
+            </div>
+
             <div class="nav-item px-3">
                 <NavLink class="nav-link" href="observe">
                     <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> Find a Session

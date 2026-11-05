@@ -8,6 +8,12 @@
 @using TutorObservations.Web.Data.Tracking
 @inject TrackingService Tracking
 @inject AuthenticationStateProvider AuthState
+@inject TimeProvider Clock
+@using TutorObservations.Web.Data.Scheduling
+@inject SchedulingService Scheduling
+@inject NavigationManager Navigation
+
+<PageTitle>@(tutor is null ? "Observation form" : $"{tutor.TutorName} observation") · Tutoring Observation Platform</PageTitle>
 
 <style>
     .rubric { width:100%; border-collapse:collapse; table-layout:fixed; font-size:.85rem; min-width:900px; }
@@ -38,9 +44,15 @@ else
                 Title: <strong>@(tutor.FirstName) @(tutor.LastName)_@(observedAt?.ToString("M-d-yyyy")) - Observation</strong>
     </p>
 
-    <div class="d-flex gap-2 mb-3 align-items-center">
-        <RadzenButton Text="Observation 1" ButtonStyle="@(obsNo == 1 ? ButtonStyle.Primary : ButtonStyle.Light)" Click="@(() => LoadForm(1))" />
-        <RadzenButton Text="Observation 2" ButtonStyle="@(obsNo == 2 ? ButtonStyle.Primary : ButtonStyle.Light)" Click="@(() => LoadForm(2))" />
+    <div class="d-flex flex-wrap gap-2 mb-3 align-items-center">
+        @foreach (var tab in tabs.Tabs)
+        {
+            var t = tab;
+            <RadzenButton Text="@t.Label" ButtonStyle="@(!onNext && currentId == t.ObservationId ? ButtonStyle.Primary : ButtonStyle.Light)"
+                          Click="@(() => Open(t.ObservationId))" />
+        }
+        <RadzenButton Text="@(ObserveNow ? "New observation" : "Next observation")"
+                      ButtonStyle="@(onNext ? ButtonStyle.Primary : ButtonStyle.Light)" Click="@(() => OpenNext())" />
         <RadzenBadge Text="@form.Status" BadgeStyle="@(form.Status == "Submitted" ? BadgeStyle.Success : BadgeStyle.Warning)" />
     </div>
 
@@ -185,17 +197,26 @@ else
 @code {
     [Parameter] public int TutorId { get; set; }
 
+    // ?now=true: Observe now. A new observation dated now, never attached to someone's booking.
+    [SupplyParameterFromQuery(Name = "now")] public bool ObserveNow { get; set; }
+
+    // ?observation=<id>: open that observation (set after the first save, so a reload edits it again).
+    [SupplyParameterFromQuery(Name = "observation")] public int? ObservationId { get; set; }
+
     private readonly string[] answers = { "Yes", "No", "N/A" };
 
     private Tutor? tutor;
     private ObservationForm form = new();
-    private int obsNo = 1;
+    private FormTabs tabs = new([], null);
+    private int? currentId;      // the observation being edited; null = a new one, created on first save
+    private bool onNext;         // the Next / New observation tab is selected
     private DateTime? observedAt;
     private DateTime? postDate;
     private string? message;
     private bool saving;
     private string observerId = "";
     private string observerName = "";
+    private int observerProgramAssistantId;
 
     protected override async Task OnInitializedAsync()
     {
@@ -203,17 +224,50 @@ else
         observerId = auth.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "";
         observerName = auth.User.Identity?.Name ?? "";
 
+        if (await Scheduling.GetOrCreateObserverIdAsync(observerId, observerName) is not { } paId)
+        {
+            // The account behind this sign-in no longer exists: sign in again.
+            Navigation.NavigateTo("Account/Login", forceLoad: true);
+            return;
+        }
+        observerProgramAssistantId = paId;
+
         tutor = await Tracking.GetTutorAsync(TutorId);
-        if (tutor != null) await LoadForm(1);
+        if (tutor is null)
+        {
+            return;
+        }
+
+        tabs = await Tracking.ListFormTabsAsync(TutorId);
+        if (ObservationId is int id)
+        {
+            await Open(id);
+        }
+        else if (ObserveNow || tabs.Tabs.Count == 0)
+        {
+            await OpenNext();
+        }
+        else
+        {
+            await Open(tabs.Tabs[0].ObservationId);
+        }
     }
 
-    private async Task LoadForm(int n)
+    private Task Open(int observationId) => Load(observationId, next: false);
+
+    // Next observation: the tutor's oldest open booking, pre-filled from it, or a blank new one.
+    // In Observe now mode always a blank new one.
+    private Task OpenNext() => Load(ObserveNow ? null : tabs.NextOpenObservationId, next: true);
+
+    private async Task Load(int? observationId, bool next)
     {
-        obsNo = n;
         message = null;
 
-        // The saved form for Observation n, or a new one pre-filled from the scheduled observation.
-        form = await Tracking.LoadFormAsync(TutorId, n);
+        var loaded = await Tracking.LoadFormAsync(TutorId, observationId);
+        currentId = loaded.ObservationId;
+        onNext = next || loaded.ObservationId is null;
+        form = loaded.Form;
+
         var isNew = form.Id == 0;
         if (isNew)
         {
@@ -232,7 +286,8 @@ else
         // Keep the PDF order.
         form.Tasks = form.Tasks.OrderBy(x => Array.IndexOf(RubricData.Tasks, x.Question)).ToList();
 
-        observedAt = isNew ? form.ObservedAt ?? DateTime.Now : form.ObservedAt;
+        // A new form is dated now unless it was pre-filled from a booking.
+        observedAt = isNew ? form.ObservedAt ?? Clock.GetLocalNow().DateTime : form.ObservedAt;
         postDate = form.PostMeetingDate;
     }
 
@@ -262,13 +317,19 @@ else
         {
             form.ObserverId = observerId;
             if (string.IsNullOrWhiteSpace(form.ObserverName)) form.ObserverName = observerName;
-            form.ObservedAt = observedAt ?? DateTime.Now;
+            form.ObservedAt = observedAt ?? Clock.GetLocalNow().DateTime;
             form.PostMeetingDate = postDate;
 
-            // Submitting completes Observation N, so the date shows on the tracking grid.
-            await Tracking.SaveFormAsync(TutorId, obsNo, form, status, observerId, observerName);
-            await LoadForm(obsNo); // fresh copy with database ids
-            message = status == FormStatus.Submitted ? "Submitted. The date was added to the tutor list." : "Draft saved.";
+            var saved = await Tracking.SaveFormAsync(TutorId, currentId, form, status, observerId, observerName, observerProgramAssistantId);
+
+            // Fresh tabs and a fresh copy with database ids; keep the observation in the URL for reloads.
+            tabs = await Tracking.ListFormTabsAsync(TutorId);
+            await Load(saved.ObservationId, next: false);
+            Navigation.NavigateTo($"observation/{TutorId}?observation={saved.ObservationId}", replace: true);
+
+            message = status == FormStatus.Submitted
+                ? $"Submitted as Observation {saved.ObservationNumber}. It now shows on the tutor list."
+                : "Draft saved.";
         }
         catch (TrackingException ex)
         {

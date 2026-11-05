@@ -158,6 +158,33 @@ public class ImportPlanBuilderTests
     }
 
     [Fact]
+    public void Numbers_every_completed_observation_not_just_two()
+    {
+        // Ann already has "Yes" rows on 8/31 and 9/15; add a third on 9/29.
+        using var stream = TestWorkbook.Create(wb =>
+        {
+            var s = wb.Worksheet("Aug 30 to Sept 30");
+            s.Cell(8, 1).Value = "AA";
+            s.Cell(8, 2).Value = "Tester, Ann";
+            s.Cell(8, 3).Value = new DateTime(2026, 9, 29);
+            s.Cell(8, 4).Value = new TimeSpan(10, 0, 0);
+            s.Cell(8, 5).Value = "In-Person";
+            s.Cell(8, 6).Value = "Scheduled";
+            s.Cell(8, 7).Value = "CUE 112";
+            s.Cell(8, 8).Value = "Yes";
+        });
+        var plan = ImportPlanBuilder.Build(ObservationWorkbookParser.Parse(stream), Fall2026);
+
+        var ann = plan.Tutors.Single(t => t.User == "atester");
+        var numbers = ann.Observations
+            .Where(o => o.Status == ObservationStatus.Completed)
+            .OrderBy(o => o.CompletedDate)
+            .Select(o => o.ObservationNumber!.Value);
+        Assert.Equal([1, 2, 3], numbers);
+        Assert.DoesNotContain(plan.Report.Issues, i => i.Message.Contains("only the first two are numbered"));
+    }
+
+    [Fact]
     public void Unknown_tutor_is_an_error()
     {
         using var stream = TestWorkbook.Create(wb => wb.Worksheet("Aug 30 to Sept 30").Cell("B7").Value = "Ghost, Gus");

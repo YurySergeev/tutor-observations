@@ -1,0 +1,94 @@
+@page "/observe-now"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = Roles.Staff)]
+
+@using Microsoft.AspNetCore.Authorization
+@using TutorObservations.Web.Data
+@using TutorObservations.Web.Data.Tracking
+@inject TrackingService Tracking
+@inject NavigationManager Navigation
+
+<PageTitle>Observe now · Tutoring Observation Platform</PageTitle>
+
+<h1>Observe now</h1>
+<p class="text-secondary" style="max-width:62ch">
+    Pick the tutor you are observing. The form opens dated now, with you as the observer. Nothing is
+    saved until you save the form, and nobody else's booking is changed.
+</p>
+
+<input class="form-control mb-3" style="max-width:24rem" placeholder="Search by name or Kent username"
+       aria-label="Search tutors" @bind="search" @bind:event="oninput" />
+
+@if (rows is null)
+{
+    <p><em>Loading&hellip;</em></p>
+}
+else if (Visible.Count == 0)
+{
+    <p class="text-secondary">No tutor matches &ldquo;@search&rdquo;.</p>
+}
+else
+{
+    <table class="table table-sm align-middle">
+        <thead>
+            <tr>
+                <th scope="col">Tutor</th>
+                <th scope="col">Username</th>
+                <th scope="col">Status</th>
+                <th scope="col">Booked</th>
+                <th scope="col"></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var row in Visible)
+            {
+                <tr>
+                    <td>@row.TutorName</td>
+                    <td>@row.User</td>
+                    <td>@row.Label</td>
+                    <td>@(row.BookedAt is { } at ? $"{row.BookedBy ?? "—"}, {at:ddd h:mm tt}" : "")</td>
+                    <td class="text-end">
+                        @if (confirming == row.TutorId)
+                        {
+                            <div class="small mb-1">@row.Warning</div>
+                            <button type="button" class="btn btn-sm btn-warning" @onclick="() => Open(row)">Observe anyway</button>
+                            <button type="button" class="btn btn-sm btn-link" @onclick="() => confirming = null">Never mind</button>
+                        }
+                        else
+                        {
+                            <button type="button" class="btn btn-sm btn-primary" @onclick="() => Choose(row)">Observe</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private List<ObserveNowRow>? rows;
+    private string search = "";
+    private int? confirming;
+
+    private List<ObserveNowRow> Visible => string.IsNullOrWhiteSpace(search)
+        ? rows!
+        : rows!.Where(r => r.TutorName.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase)
+                        || r.User.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+
+    protected override async Task OnInitializedAsync() => rows = await Tracking.ListObserveNowAsync();
+
+    // Warn, never block: a tutor inside the 14-day gap, or past the requirement, asks once.
+    private void Choose(ObserveNowRow row)
+    {
+        if (row.Warning is null)
+        {
+            Open(row);
+        }
+        else
+        {
+            confirming = row.TutorId;
+        }
+    }
+
+    private void Open(ObserveNowRow row) => Navigation.NavigateTo($"observation/{row.TutorId}?now=true");
+}

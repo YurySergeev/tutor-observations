@@ -101,8 +101,44 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             User = t.User,
             Status = t.Status,
             StaffNotes = t.Notes ?? "",
+            CompletedCount = t.Completed.Count,
             Observ1 = t.Completed.FirstOrDefault(o => o.ObservationNumber == 1)?.CompletedDate,
             Observ2 = t.Completed.FirstOrDefault(o => o.ObservationNumber == 2)?.CompletedDate,
+        }).ToList();
+    }
+
+    // Every tutor but PAs, with a status for the Observe now picker and their soonest open booking.
+    public async Task<List<ObserveNowRow>> ListObserveNowAsync(CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var semesterId = await CurrentSemesterIdAsync(db, ct);
+        var today = Today;
+
+        var tutors = await db.Tutors.AsNoTracking()
+            .Where(t => t.Status != ObservationRules.StatusPa)
+            .OrderBy(t => t.LastName).ThenBy(t => t.FirstName)
+            .Select(t => new
+            {
+                t.TutorId, t.LastName, t.FirstName, t.User,
+                Completed = t.Observations
+                    .Where(o => o.SemesterId == semesterId && o.Status == ObservationStatus.Completed)
+                    .Select(o => o.CompletedDate)
+                    .ToList(),
+                Booking = t.Observations
+                    .Where(o => o.Status == ObservationStatus.Scheduled && o.ScheduledDate >= today)
+                    .OrderBy(o => o.ScheduledDate)
+                    .Select(o => new { o.ScheduledDate, Initials = o.ProgramAssistant != null ? o.ProgramAssistant.Initials : null })
+                    .FirstOrDefault(),
+            })
+            .ToListAsync(ct);
+
+        return tutors.Select(t =>
+        {
+            var last = t.Completed.Max();
+            var (status, gapEnds) = ObserveNowRules.StatusFor(t.Completed.Count, last, today);
+            var name = string.IsNullOrWhiteSpace(t.FirstName) ? t.LastName : $"{t.LastName}, {t.FirstName}";
+            return new ObserveNowRow(t.TutorId, name, t.User, status, t.Completed.Count, last, gapEnds,
+                t.Booking?.Initials, t.Booking?.ScheduledDate);
         }).ToList();
     }
 
@@ -209,31 +245,70 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
         return await db.Tutors.AsNoTracking().FirstOrDefaultAsync(t => t.TutorId == tutorId, ct);
     }
 
-    // The form for the tutor's Observation 1 or 2 this semester, or a new unsaved one
-    // pre-filled from the observation that is scheduled for that slot.
-    public async Task<ObservationForm> LoadFormAsync(int tutorId, int number, CancellationToken ct = default)
+    // The tabs the form shows for this tutor this semester.
+    public async Task<FormTabs> ListFormTabsAsync(int tutorId, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var semesterId = await CurrentSemesterIdAsync(db, ct);
-        var observation = await FindSlotAsync(db, tutorId, semesterId, number, includeForm: true, ct);
 
-        if (observation?.Form is { } existing)
+        var observations = await db.Observations.AsNoTracking()
+            .Where(o => o.TutorId == tutorId && o.SemesterId == semesterId)
+            .Select(o => new { o.ObservationId, o.ObservationNumber, o.Status, o.ScheduledDate, HasForm = o.Form != null })
+            .ToListAsync(ct);
+
+        var open = observations
+            .Where(o => o.ObservationNumber == null && o.Status == ObservationStatus.Scheduled)
+            .OrderBy(o => o.ScheduledDate)
+            .ToList();
+
+        var tabs = observations
+            .Where(o => o.ObservationNumber != null)
+            .OrderBy(o => o.ObservationNumber)
+            .Select(o => new FormTab(o.ObservationId, $"Observation {o.ObservationNumber}"))
+            .Concat(open.Where(o => o.HasForm).Select(o => new FormTab(o.ObservationId, $"Draft · {o.ScheduledDate:M/d}")))
+            .ToList();
+
+        return new FormTabs(tabs, open.FirstOrDefault(o => !o.HasForm)?.ObservationId);
+    }
+
+    // The saved form of this tutor's observation, or a new one pre-filled from it. An id that is not
+    // this tutor's, or none, gives a blank form for a new observation (ObservationId null).
+    public async Task<LoadedForm> LoadFormAsync(int tutorId, int? observationId, CancellationToken ct = default)
+    {
+        if (observationId is not int id)
+        {
+            return new LoadedForm(null, new ObservationForm());
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var observation = await db.Observations
+            .Include(o => o.Location)
+            .Include(o => o.Form).ThenInclude(f => f!.Scores)
+            .Include(o => o.Form).ThenInclude(f => f!.Tasks)
+            .FirstOrDefaultAsync(o => o.ObservationId == id && o.TutorId == tutorId, ct);
+
+        if (observation is null)
+        {
+            return new LoadedForm(null, new ObservationForm());
+        }
+        if (observation.Form is { } existing)
         {
             existing.Scores = existing.Scores.ToList();
             existing.Tasks = existing.Tasks.ToList();
-            return existing;
+            return new LoadedForm(id, existing);
         }
-
-        return new ObservationForm
+        return new LoadedForm(id, new ObservationForm
         {
-            ObservedAt = observation?.ScheduledDate,
-            Location = observation?.Location?.Name ?? "",
-        };
+            ObservedAt = observation.ScheduledDate,
+            Location = observation.Location?.Name ?? "",
+        });
     }
 
-    // Saves a draft or submits the form. Submitting marks the observation Completed as Observation N.
-    public async Task SaveFormAsync(int tutorId, int number, ObservationForm form, string status,
-        string? userId, string? userName, CancellationToken ct = default)
+    // Saves a draft or submits the form. With no observation id, the first save creates a new
+    // observation for the current semester, owned by observerProgramAssistantId (so it shows on that
+    // person's My Schedule). Submitting completes it and numbers it (ObservationNumbering).
+    public async Task<SavedForm> SaveFormAsync(int tutorId, int? observationId, ObservationForm form, string status,
+        string? userId, string? userName, int? observerProgramAssistantId, CancellationToken ct = default)
     {
         if (status == FormStatus.Submitted && form.ObservedAt is null)
         {
@@ -241,38 +316,30 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
         }
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var semesterId = await CurrentSemesterIdAsync(db, ct);
-        // The form comes back from the page detached, so the observation is loaded without it.
-        var observation = await FindSlotAsync(db, tutorId, semesterId, number, includeForm: false, ct);
 
-        if (number == 2 && status == FormStatus.Submitted)
-        {
-            var first = await db.Observations.AsNoTracking()
-                .Where(o => o.TutorId == tutorId && o.SemesterId == semesterId && o.ObservationNumber == 1 && o.Status == ObservationStatus.Completed)
-                .Select(o => o.CompletedDate).FirstOrDefaultAsync(ct);
-            if (first is null)
-            {
-                throw new TrackingException("Submit Observation 1 before Observation 2.");
-            }
-        }
+        // The form comes back from the page detached, so the observation is loaded without it.
+        var observation = observationId is int id
+            ? await db.Observations.FirstOrDefaultAsync(o => o.ObservationId == id && o.TutorId == tutorId, ct)
+            : null;
 
         if (observation is null)
         {
             observation = new Observation
             {
                 TutorId = tutorId,
-                SemesterId = semesterId,
+                SemesterId = await CurrentSemesterIdAsync(db, ct),
+                ProgramAssistantId = observerProgramAssistantId,
                 ScheduledDate = form.ObservedAt,
                 Status = ObservationStatus.Scheduled,
             };
             db.Observations.Add(observation);
         }
 
-        observation.ObservationNumber = number;
         if (status == FormStatus.Submitted)
         {
             observation.Status = ObservationStatus.Completed;
             observation.CompletedDate = form.ObservedAt!.Value.Date;
+            observation.ObservationNumber ??= await ObservationNumbering.NextAsync(db, tutorId, observation.SemesterId, ct);
         }
 
         form.Status = status;
@@ -290,28 +357,17 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             db.ObservationForms.Update(form);
         }
 
-        await db.SaveChangesAsync(ct);
-    }
-
-    // Observation N for this semester; otherwise the tutor's next scheduled observation that has no number yet,
-    // so a form started for "Observation 1" attaches to the session that was put on the schedule.
-    private static async Task<Observation?> FindSlotAsync(ApplicationDbContext db, int tutorId, int? semesterId, int number,
-        bool includeForm, CancellationToken ct)
-    {
-        var query = db.Observations.Include(o => o.Location)
-            .Where(o => o.TutorId == tutorId && o.SemesterId == semesterId);
-        if (includeForm)
+        try
         {
-            query = query.Include(o => o.Form).ThenInclude(f => f!.Scores)
-                .Include(o => o.Form).ThenInclude(f => f!.Tasks);
+            await db.SaveChangesAsync(ct);
         }
-        var observations = await query.ToListAsync(ct);
+        catch (DbUpdateException) when (status == FormStatus.Submitted)
+        {
+            // The unique (tutor, semester, number) index: someone completed one for this tutor at the same moment.
+            throw new TrackingException("Someone else just completed an observation for this tutor. Save again.");
+        }
 
-        return observations.FirstOrDefault(o => o.ObservationNumber == number)
-            ?? observations
-                .Where(o => o.ObservationNumber is null && o.Status == ObservationStatus.Scheduled)
-                .OrderBy(o => o.ScheduledDate)
-                .FirstOrDefault();
+        return new SavedForm(observation.ObservationId, observation.ObservationNumber);
     }
 
     // ---- Helpers ---------------------------------------------------------------------------

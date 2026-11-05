@@ -22,6 +22,16 @@
 
 .navbar-brand {
     font-size: 1.1rem;
+    /* The product name is longer than the 250px sidebar: wrap it instead of cutting it off. */
+    white-space: normal;
+    line-height: 1.25;
+    max-width: calc(100% - 4.5rem); /* room for the mobile menu button */
+}
+
+@media (min-width: 641px) {
+    .navbar-brand {
+        max-width: none;
+    }
 }
 
 .bi {

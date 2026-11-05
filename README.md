@@ -16,16 +16,25 @@ Everyone uses the same SQL Server 2022 database in Docker, so the setup is ident
    docker compose up -d
    ```
    It listens on `localhost:1433` only, so nobody else on campus Wi-Fi can reach it.
-3. Pick a password for your local admin account (10+ characters, with upper, lower, digit and symbol):
+3. Store your local settings as user-secrets (they live in your user profile, never in the repo).
+   Passwords need 10+ characters, with upper, lower, digit and symbol.
    ```bash
+   # The local database. Use the sa password from docker-compose.yml (or your MSSQL_SA_PASSWORD).
+   dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Server=127.0.0.1,1433;Database=TutorObservations;User Id=sa;Password=<sa password>;TrustServerCertificate=True;MultipleActiveResultSets=true" --project src/TutorObservations.Web
+
+   # Your local admin account.
    dotnet user-secrets set "Bootstrap:AdminPassword" "<your password>" --project src/TutorObservations.Web
+
+   # One shared password for the dev accounts (pa@, ga@ and depthead@example.com). Optional.
+   dotnet user-secrets set "DevAccounts:Password" "<a password>" --project src/TutorObservations.Web
    ```
 4. Run the app:
    ```bash
    dotnet run --project src/TutorObservations.Web
    ```
-   On first start it creates the database, the roles (PA, GA, DeptHead) and the admin account
-   `admin@example.com` with the password from step 3.
+   On first start it creates the database, the roles (PA, GA, DeptHead), the admin account
+   `admin@example.com` with the password from step 3, and one dev account per role if you set
+   `DevAccounts:Password`.
 5. Sign in, open **Users**, and add test users. Each new user gets a one-time link to set a password
    (there is no email service, so copy the link from the page).
 
@@ -91,6 +100,29 @@ What it reads:
 - The whole import runs in one transaction. It refuses to load into a database that already has tutor data unless you pass `--replace`.
 
 The workbook contains real student records. It stays out of the repo (`*.xlsx` is in `.gitignore`), and it should only be loaded into your local Docker database until the ASC approves hosting real data. The tests build their own fake workbook.
+
+## Demo data
+
+`tools/TutorObservations.DemoData` writes a **fake** ASC workbook in the same layout: 24 PAs, 90 tutors
+(40 new) with generic names, and scheduling rows up to two weeks past `--today`. Every tracking-grid view
+has someone in it. `--appointments-out` also writes a matching fake Navigate export for the next three
+weeks: mostly claimable appointments, plus a few that Find a Session refuses (tutor already has both
+observations, or was observed under 14 days ago). Output goes to `demo-data/`, which is in `.gitignore`.
+
+```powershell
+# 1. Generate (same --seed and --today give the same data; --today defaults to the real date)
+dotnet run --project tools/TutorObservations.DemoData -- --out demo-data/demo-workbook.xlsx --appointments-out demo-data/demo-appointments.csv --seed 2026
+
+# 2. Load it into a separate demo database, so your normal local data is untouched
+$env:ConnectionStrings__DefaultConnection = "Server=127.0.0.1,1433;Database=TutorObs_Demo;User Id=sa;Password=<your local sa password>;TrustServerCertificate=True;MultipleActiveResultSets=true"
+dotnet run --project src/TutorObservations.Web -- import "$PWD\demo-data\demo-workbook.xlsx" --semester "Fall 2026" --start 2026-08-24 --end 2026-12-12
+```
+
+Run the app from the same PowerShell window (the variable only lasts for that window), sign in as a GA,
+and upload `demo-data\demo-appointments.csv` on **Import Appointments**. Then
+`Remove-Item Env:ConnectionStrings__DefaultConnection` when you are done.
+
+The hosted demo is always loaded from generated data like this, never from the real workbook.
 
 ## Rules for writing pages
 
