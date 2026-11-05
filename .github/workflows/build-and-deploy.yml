@@ -1,14 +1,21 @@
 name: Build and deploy
 
+# main and pull requests only build and test. An image is published only from the release branch,
+# so what can be deployed is exactly what Yury moved onto release (git merge --ff-only main; git push).
 on:
   push:
-    branches: [main]
+    branches: [main, release]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
   packages: write
+
+# A newer push to the same branch cancels the older run, so release never publishes an outdated image last.
+concurrency:
+  group: build-and-deploy-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -23,9 +30,10 @@ jobs:
       - run: dotnet test TutorObservations.slnx -c Release --no-build
 
   # Builds a container image (no Dockerfile needed) and pushes it to GitHub Container Registry (free).
+  # Tagged with the full commit SHA (what Azure deploys) and "release" (the newest published build).
   publish-image:
     needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/release'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,9 +53,10 @@ jobs:
           -t:PublishContainer
           -p:ContainerRegistry=ghcr.io
           -p:ContainerRepository=$IMAGE_REPO
-          -p:ContainerImageTags='"latest;${{ github.sha }}"'
+          -p:ContainerImageTags='"release;${{ github.sha }}"'
 
-  # Optional: runs only after you set the repository variables described in docs/DEPLOY.md.
+  # Optional: runs only after you set the repository variables described in docs/DEPLOY.md,
+  # and only after publish-image, so only for pushes to release.
   deploy:
     needs: publish-image
     if: vars.AZURE_CONTAINERAPP_NAME != ''

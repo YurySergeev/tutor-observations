@@ -61,6 +61,9 @@ Only one person should add a migration at a time. If two branches both add one, 
   grid, Find An Observation and the form page all apply the same rules.
 - Observ 1 / Observ 2 on the grid are the completed dates of the tutor's observations numbered 1 and 2 this semester.
   Typing a date completes (or adds) that observation; submitting a form does the same.
+- An observation gets its number when it is completed (the tutor's highest + 1) and keeps it. Claimed appointments
+  and drafts have no number yet. **Observe now** logs an observation of any tutor at any time, including a third or
+  later one; two per semester stays the requirement.
 
 **The app tables' migrations were rebuilt as one migration (`AddObservationTracking`).** If your local database has older
 branch migrations applied (`AddTutorObservations`, `AddTutorObservationTables`, ...), reset it once:
@@ -95,7 +98,7 @@ What it reads:
 - Columns are found by header text, so inserted or moved columns are fine. Formula columns (New Tutor?, Observ Count, Latest Observ) are ignored; the app recomputes them.
 - `TEMPLATE`, example and hidden tabs are skipped.
 - Tracking's Observ 1 / Observ 2 dates are treated as the official record. If a scheduling row on that day says No or has no outcome, it is imported as Completed. If the dates differ, the two are treated as one observation. If there is no scheduling row at all, a Completed observation is added. Every one of these cases is listed as a warning.
-- Completed observations are numbered 1 and 2 per tutor, in date order.
+- Completed observations are numbered 1, 2, 3, ... per tutor, in date order.
 - Errors (for example a tutor on a scheduling tab who is missing from Tracking) stop the import and nothing is saved. Warnings are printed for someone to check in the workbook.
 - The whole import runs in one transaction. It refuses to load into a database that already has tutor data unless you pass `--replace`.
 
