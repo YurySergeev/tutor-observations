@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Time.Testing;
 using TutorObservations.Web.Data;
 using TutorObservations.Web.Data.Scheduling;
 
@@ -16,7 +17,7 @@ public class SchedulingServiceTests : IDisposable
     {
         connection.Open();
         factory = new TestDbFactory(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
-        service = new SchedulingService(factory);
+        service = new SchedulingService(factory, new SemesterService(factory, new FakeTimeProvider(new DateTimeOffset(Now, TimeSpan.Zero))));
 
         using var db = factory.CreateDbContext();
         db.Database.EnsureCreated();
@@ -423,5 +424,71 @@ public class SchedulingServiceTests : IDisposable
         Assert.True(result.Success);
         await using var db = factory.CreateDbContext();
         Assert.Equal(6, (await db.Observations.SingleAsync()).ProgramAssistantId);
+    }
+
+    // ---- Semester scoping ------------------------------------------------------------------
+
+    // Tutor 1 finished both Fall 2026 observations; session 20 is in Spring 2027.
+    private void SeedReturningTutorWithSpringSession()
+    {
+        using var db = factory.CreateDbContext();
+        db.Semesters.Add(new Semester
+        {
+            SemesterId = 2, Name = "Spring 2027",
+            StartDate = new DateTime(2027, 1, 19), EndDate = new DateTime(2027, 5, 8)
+        });
+        db.Observations.AddRange(
+            new Observation
+            {
+                TutorId = 1, SemesterId = 1, ObservationNumber = 1, Status = ObservationStatus.Completed,
+                ScheduledDate = new DateTime(2026, 9, 10), CompletedDate = new DateTime(2026, 9, 10)
+            },
+            new Observation
+            {
+                TutorId = 1, SemesterId = 1, ObservationNumber = 2, Status = ObservationStatus.Completed,
+                ScheduledDate = new DateTime(2026, 10, 20), CompletedDate = new DateTime(2026, 10, 20)
+            });
+        db.TutoringSessions.Add(new TutoringSession
+        {
+            Id = 20, ExternalKey = "k20", TutorId = 1,
+            StartsAt = new DateTime(2027, 1, 26, 10, 0, 0), EndsAt = new DateTime(2027, 1, 26, 11, 0, 0),
+            Status = SessionStatus.Scheduled
+        });
+        db.SaveChanges();
+    }
+
+    [Fact]
+    public async Task Last_semesters_observations_do_not_block_a_claim_in_the_next_semester()
+    {
+        SeedReturningTutorWithSpringSession();
+
+        var result = await service.ClaimAsync(sessionId: 20, programAssistantId: 5, now: Now);
+
+        Assert.True(result.Success, result.Error);
+        await using var db = factory.CreateDbContext();
+        var claim = await db.Observations.SingleAsync(o => o.TutoringSessionId == 20);
+        Assert.Equal(2, claim.SemesterId);
+    }
+
+    [Fact]
+    public async Task A_tutor_with_both_observations_this_semester_still_cannot_be_claimed()
+    {
+        SeedReturningTutorWithSpringSession();
+
+        var result = await service.ClaimAsync(sessionId: 10, programAssistantId: 5, now: Now);
+
+        Assert.False(result.Success);
+        Assert.Equal("This tutor already has both observations.", result.Error);
+    }
+
+    [Fact]
+    public async Task The_board_counts_each_sessions_own_semester()
+    {
+        SeedReturningTutorWithSpringSession();
+
+        var rows = await service.ListBoardAsync(5, Now, new DateTime(2027, 2, 1), Now);
+
+        Assert.False(rows.Single(r => r.SessionId == 10).Claimable);
+        Assert.True(rows.Single(r => r.SessionId == 20).Claimable);
     }
 }

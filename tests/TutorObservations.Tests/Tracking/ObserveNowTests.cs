@@ -50,8 +50,9 @@ public sealed class ObserveNowTests : IDisposable
         factory = new TestDbFactory(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
         var clock = new FakeTimeProvider(new DateTimeOffset(Now, TimeSpan.Zero));
         clock.SetLocalTimeZone(TimeZoneInfo.Utc);
-        tracking = new TrackingService(factory, clock);
-        scheduling = new SchedulingService(factory);
+        var semesters = new SemesterService(factory, clock);
+        tracking = new TrackingService(factory, clock, semesters);
+        scheduling = new SchedulingService(factory, semesters);
 
         using var db = factory.CreateDbContext();
         db.Database.EnsureCreated();

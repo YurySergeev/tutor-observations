@@ -1,0 +1,280 @@
+@page "/admin/semesters"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = Roles.Admins)]
+
+@inject SemesterService SemesterService
+
+<PageTitle>Semesters · Tutoring Observation Platform</PageTitle>
+
+<h1>Semesters</h1>
+<p class="text-secondary" style="max-width:62ch">
+    Every count of observations is per semester. The current semester is the one containing today; between
+    semesters it is the one that ended most recently.
+</p>
+
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="alert alert-danger" role="alert">@errorMessage</div>
+}
+@if (!string.IsNullOrEmpty(statusMessage))
+{
+    <div class="alert alert-success" role="status">@statusMessage</div>
+}
+
+@if (rows is null)
+{
+    <p><em>Loading&hellip;</em></p>
+}
+else if (rows.Count == 0)
+{
+    <p class="text-secondary">No semesters yet. Add one below, or start one with the panel at the bottom.</p>
+}
+else
+{
+    <table class="table table-sm align-middle" style="max-width:52rem">
+        <thead>
+            <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Starts</th>
+                <th scope="col">Ends</th>
+                <th scope="col" class="text-end">Observations</th>
+                <th scope="col"></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var row in rows)
+            {
+                <tr>
+                    <td>
+                        @row.Name
+                        @if (row.IsCurrent)
+                        {
+                            <span class="badge text-bg-primary ms-1">Current</span>
+                        }
+                    </td>
+                    <td>@row.StartDate.ToString(DateFormat)</td>
+                    <td>@row.EndDate.ToString(DateFormat)</td>
+                    <td class="text-end">@row.ObservationCount</td>
+                    <td class="text-end">
+                        <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => Edit(row)">Edit</button>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<div class="card mt-4" style="max-width:52rem">
+    <div class="card-body">
+        <h2 class="h5 card-title">@(editingId is null ? "Add a semester" : $"Edit {editingName}")</h2>
+        <p class="small text-secondary">
+            @if (editingId is null)
+            {
+                <text>Adds the semester without changing anyone's status. Use this to set up a term ahead of time or to record a past one.</text>
+            }
+            else
+            {
+                <text>Changing the dates does not move any observation: each stays in the semester it was recorded in.</text>
+            }
+        </p>
+        <div class="row g-2 align-items-end">
+            <div class="col-md-4">
+                <label class="form-label" for="semester-name">Name</label>
+                <input id="semester-name" class="form-control" maxlength="50" placeholder="Spring 2027" @bind="formName" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label" for="semester-start">Starts</label>
+                <input id="semester-start" type="date" class="form-control" @bind="formStart" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label" for="semester-end">Ends</label>
+                <input id="semester-end" type="date" class="form-control" @bind="formEnd" />
+            </div>
+            <div class="col-md-2 d-flex gap-1">
+                <button type="button" class="btn btn-primary flex-fill" disabled="@busy" @onclick="SaveAsync">
+                    @(editingId is null ? "Add" : "Save")
+                </button>
+                @if (editingId is not null)
+                {
+                    <button type="button" class="btn btn-outline-secondary" @onclick="ClearForm">Cancel</button>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card mt-4 border-warning" style="max-width:52rem">
+    <div class="card-body">
+        <h2 class="h5 card-title">Start a new semester</h2>
+        <p class="small text-secondary">
+            Adds the semester and makes every New tutor a Returning tutor, in one step. Program Assistants and
+            returning tutors are not changed. Nothing is deleted: earlier observations stay with their own
+            semester, so everyone starts the new one with no observations.
+        </p>
+
+        @if (!confirming)
+        {
+            <div class="row g-2 align-items-end">
+                <div class="col-md-4">
+                    <label class="form-label" for="next-name">Name</label>
+                    <input id="next-name" class="form-control" maxlength="50" placeholder="Spring 2027" @bind="nextName" />
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label" for="next-start">Starts</label>
+                    <input id="next-start" type="date" class="form-control" @bind="nextStart" />
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label" for="next-end">Ends</label>
+                    <input id="next-end" type="date" class="form-control" @bind="nextEnd" />
+                </div>
+                <div class="col-md-2">
+                    <button type="button" class="btn btn-warning w-100" disabled="@busy" @onclick="ReviewAsync">Review&hellip;</button>
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="alert alert-warning mb-3" role="alert">
+                <p class="mb-2">
+                    This adds <strong>@nextName.Trim()</strong> (@nextStart!.Value.ToString(DateFormat) to
+                    @nextEnd!.Value.ToString(DateFormat)) and makes
+                    <strong>@newTutorCount @(newTutorCount == 1 ? "New tutor" : "New tutors")</strong> Returning.
+                </p>
+                <p class="mb-0 small">It cannot be undone from the app. Statuses can still be changed one at a time on the tracking grid.</p>
+            </div>
+            <button type="button" class="btn btn-warning" disabled="@busy" @onclick="StartAsync">Yes, start @nextName.Trim()</button>
+            <button type="button" class="btn btn-outline-secondary ms-1" disabled="@busy" @onclick="() => confirming = false">Back</button>
+        }
+    </div>
+</div>
+
+@code {
+    private const string DateFormat = "M/d/yyyy";
+
+    private List<SemesterRow>? rows;
+    private string? statusMessage;
+    private string? errorMessage;
+    private bool busy;
+
+    // Add / edit form.
+    private int? editingId;
+    private string editingName = "";
+    private string formName = "";
+    private DateTime? formStart;
+    private DateTime? formEnd;
+
+    // Start a new semester.
+    private string nextName = "";
+    private DateTime? nextStart;
+    private DateTime? nextEnd;
+    private bool confirming;
+    private int newTutorCount;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync() => rows = await SemesterService.ListAsync();
+
+    private void Edit(SemesterRow row)
+    {
+        ClearMessages();
+        editingId = row.SemesterId;
+        editingName = row.Name;
+        formName = row.Name;
+        formStart = row.StartDate;
+        formEnd = row.EndDate;
+    }
+
+    private void ClearForm()
+    {
+        editingId = null;
+        editingName = "";
+        formName = "";
+        formStart = null;
+        formEnd = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        ClearMessages();
+        if (formStart is not { } start || formEnd is not { } end)
+        {
+            errorMessage = "Enter both a start and an end date.";
+            return;
+        }
+
+        busy = true;
+        try
+        {
+            var result = editingId is int id
+                ? await SemesterService.UpdateAsync(id, formName, start, end)
+                : await SemesterService.CreateAsync(formName, start, end);
+
+            if (!result.Success)
+            {
+                errorMessage = result.Error;
+                return;
+            }
+
+            statusMessage = editingId is null ? $"Added {formName.Trim()}." : $"Saved {formName.Trim()}.";
+            ClearForm();
+            await LoadAsync();
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    // First click: check the input and show exactly what will change. Validation of names and
+    // dates happens again in StartNewSemesterAsync, which is the only place that decides.
+    private async Task ReviewAsync()
+    {
+        ClearMessages();
+        if (string.IsNullOrWhiteSpace(nextName))
+        {
+            errorMessage = "Enter a name for the new semester.";
+            return;
+        }
+        if (nextStart is null || nextEnd is null)
+        {
+            errorMessage = "Enter both a start and an end date.";
+            return;
+        }
+
+        newTutorCount = await SemesterService.NewTutorCountAsync();
+        confirming = true;
+    }
+
+    private async Task StartAsync()
+    {
+        ClearMessages();
+        busy = true;
+        try
+        {
+            var result = await SemesterService.StartNewSemesterAsync(nextName, nextStart!.Value, nextEnd!.Value);
+            confirming = false;
+            if (!result.Success)
+            {
+                errorMessage = result.Error;
+                return;
+            }
+
+            var changed = result.TutorsMadeReturning;
+            statusMessage = $"Started {nextName.Trim()}. {changed} {(changed == 1 ? "tutor is" : "tutors are")} now Returning.";
+            nextName = "";
+            nextStart = null;
+            nextEnd = null;
+            await LoadAsync();
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private void ClearMessages()
+    {
+        statusMessage = null;
+        errorMessage = null;
+    }
+}

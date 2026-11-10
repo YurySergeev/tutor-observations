@@ -37,7 +37,7 @@ public sealed record SessionRow(
 
 // The only thing that writes scheduling state. Every decision comes from SchedulingRules;
 // this adds the database reads the rules need and settles races with the filtered unique indexes.
-public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
+public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, SemesterService semesters)
 {
     public async Task<SchedulingResult> ClaimAsync(int sessionId, int programAssistantId, DateTime now)
     {
@@ -49,7 +49,12 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
             return new SchedulingResult(false, "That appointment no longer exists.");
         }
 
-        var tutorRow = await BuildTutorRowAsync(db, session.TutorId);
+        // Resolved from the session's own date rather than today, which matters for an appointment
+        // booked across a semester boundary. TrackingService scopes every query by semester, so a
+        // claim with no SemesterId would be invisible to the grid and to the two-per-semester count.
+        var semesterId = (await semesters.ForDateAsync(session.StartsAt))?.SemesterId;
+
+        var tutorRow = await BuildTutorRowAsync(db, session.TutorId, semesterId);
         if (tutorRow is null)
         {
             return new SchedulingResult(false, "That tutor is not on the roster.");
@@ -85,7 +90,7 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
             TutorId = session.TutorId,
             ProgramAssistantId = programAssistantId,
             TutoringSessionId = session.Id,
-            SemesterId = await SemesterForAsync(db, session.StartsAt),
+            SemesterId = semesterId,
             ScheduledDate = session.StartsAt,
             Status = ObservationStatus.Scheduled,
         });
@@ -140,10 +145,13 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
             .ToDictionaryAsync(x => x.SessionId);
 
         // Completed observations per tutor, so the rules see the same counts as the tracking grid.
+        // Each session only counts the ones in its own semester (picked below).
         var completed = await db.Observations.AsNoTracking()
             .Where(o => tutorIds.Contains(o.TutorId) && o.Status == ObservationStatus.Completed)
-            .Select(o => new { o.TutorId, o.ObservationNumber, o.CompletedDate })
+            .Select(o => new { o.TutorId, o.SemesterId, o.ObservationNumber, o.CompletedDate })
             .ToListAsync();
+
+        var allSemesters = await semesters.AllAsync();
 
         var tutorsWithLiveClaim = await db.Observations.AsNoTracking()
             .Where(o => tutorIds.Contains(o.TutorId)
@@ -173,7 +181,8 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
                 continue;   // An appointment whose tutor left the roster.
             }
 
-            var mine = completed.Where(c => c.TutorId == tutor.TutorId).ToList();
+            var semesterId = SemesterService.ForDate(allSemesters, session.StartsAt)?.SemesterId;
+            var mine = completed.Where(c => c.TutorId == tutor.TutorId && c.SemesterId == semesterId).ToList();
             var tutorRow = new TutorRow
             {
                 Id = tutor.TutorId,
@@ -414,20 +423,9 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
         return new SchedulingResult(true, null);
     }
 
-    // TrackingService scopes every query by semester, so a claim with no SemesterId is invisible to
-    // the grid and to the two-per-semester count. Resolved from the session's own date rather than
-    // today, which matters for an appointment booked across a semester boundary.
-    private static async Task<int?> SemesterForAsync(ApplicationDbContext db, DateTime date)
-    {
-        var semesters = await db.Semesters.AsNoTracking().OrderByDescending(s => s.StartDate).ToListAsync();
-        return (semesters.FirstOrDefault(s => s.StartDate <= date && date <= s.EndDate)
-                ?? semesters.FirstOrDefault(s => s.StartDate <= date)
-                ?? semesters.FirstOrDefault())?.SemesterId;
-    }
-
     // The rules work on the same TutorRow the tracking grid uses, so both count observations
-    // the same way: completed only, numbered 1 and 2.
-    private static async Task<TutorRow?> BuildTutorRowAsync(ApplicationDbContext db, int tutorId)
+    // the same way: completed only, numbered 1 and 2, in one semester.
+    private static async Task<TutorRow?> BuildTutorRowAsync(ApplicationDbContext db, int tutorId, int? semesterId)
     {
         var tutor = await db.Tutors.AsNoTracking().FirstOrDefaultAsync(t => t.TutorId == tutorId);
         if (tutor is null)
@@ -436,7 +434,7 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory)
         }
 
         var completed = await db.Observations.AsNoTracking()
-            .Where(o => o.TutorId == tutorId && o.Status == ObservationStatus.Completed)
+            .Where(o => o.TutorId == tutorId && o.SemesterId == semesterId && o.Status == ObservationStatus.Completed)
             .Select(o => new { o.ObservationNumber, o.CompletedDate })
             .ToListAsync();
 

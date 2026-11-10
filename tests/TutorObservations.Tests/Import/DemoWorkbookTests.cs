@@ -141,7 +141,7 @@ public sealed class DemoWorkbookTests : IDisposable
     {
         await new ObservationWorkbookImporter(factory).ImportAsync(Parse(Options), Fall2026, replace: false, dryRun: false);
         var clock = new FakeTimeProvider(new DateTimeOffset(Today.AddHours(12), TimeSpan.Zero));
-        var rows = await new TrackingService(factory, clock).GetRowsAsync();
+        var rows = await new TrackingService(factory, clock, new SemesterService(factory, clock)).GetRowsAsync();
 
         foreach (var filter in ObservationRules.Filters)
         {
