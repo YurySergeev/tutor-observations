@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using TutorObservations.Web.Data.Scheduling;
 
 namespace TutorObservations.Web.Data.Tracking;
 
@@ -6,7 +7,7 @@ public class TrackingException(string message) : Exception(message);
 
 // Reads and updates the tracking roster and observation forms for the current semester.
 // Pages call this instead of using the DbContext directly, so the rules live in one place.
-public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFactory, TimeProvider clock)
+public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFactory, TimeProvider clock, SemesterService semesters)
 {
     private DateTime Today => clock.GetLocalNow().Date;
 
@@ -19,10 +20,18 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             throw new ArgumentException("The calendar range must end after it starts.", nameof(endExclusive));
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var now = clock.GetLocalNow().DateTime;
         var entries = await db.Observations.AsNoTracking()
             .Select(o => new
             {
                 o.ObservationId, o.TutorId, o.Tutor.FirstName, o.Tutor.LastName,
+                o.ProgramAssistantId, o.Notes,
+                // The appointment behind the observation, to tell a released claim from a cancelled
+                // appointment and to see whether a released one is still free.
+                SessionStatus = o.TutoringSession != null ? o.TutoringSession.Status : null,
+                SessionStartsAt = o.TutoringSession != null ? (DateTime?)o.TutoringSession.StartsAt : null,
+                SessionHasLiveObservation = o.TutoringSessionId != null && db.Observations.Any(live =>
+                    live.TutoringSessionId == o.TutoringSessionId && live.Status == ObservationStatus.Scheduled),
                 TutorStatus = o.Tutor.Status,
                 // Progress matches the roster's numbered, dated completions for this semester,
                 // including completions outside the visible calendar month.
@@ -69,6 +78,16 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             {
                 TutorStatus = o.TutorStatus,
                 CompletedObservationCount = o.CompletedObservationCount,
+                ProgramAssistantId = o.ProgramAssistantId,
+                Notes = o.Notes,
+                HasAppointment = o.SessionStatus is not null,
+                AppointmentCancelled = o.Status == ObservationStatus.Canceled
+                                       && o.SessionStatus == SessionStatus.Canceled,
+                // Same definition as Find a Session. This entry is itself the cancelled observation.
+                UpForGrabs = o.Status == ObservationStatus.Canceled
+                             && o.SessionStatus is not null && o.SessionStartsAt is { } startsAt
+                             && SchedulingRules.IsUpForGrabs(o.SessionStatus, startsAt,
+                                 o.SessionHasLiveObservation, sessionHasCancelledObservation: true, now),
             };
         }).OrderBy(o => o.Date).ThenBy(o => o.TutorName).ToList();
     }
@@ -78,7 +97,7 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
     public async Task<List<TutorRow>> GetRowsAsync(CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var semesterId = await CurrentSemesterIdAsync(db, ct);
+        var semesterId = await CurrentSemesterIdAsync(ct);
 
         var tutors = await db.Tutors.AsNoTracking()
             .OrderBy(t => t.LastName).ThenBy(t => t.FirstName)
@@ -111,7 +130,7 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
     public async Task<List<ObserveNowRow>> ListObserveNowAsync(CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var semesterId = await CurrentSemesterIdAsync(db, ct);
+        var semesterId = await CurrentSemesterIdAsync(ct);
         var today = Today;
 
         var tutors = await db.Tutors.AsNoTracking()
@@ -184,7 +203,7 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             throw new TrackingException("Observ 2 can't be before Observ 1.");
         }
 
-        var semesterId = await CurrentSemesterIdAsync(db, ct);
+        var semesterId = await CurrentSemesterIdAsync(ct);
         var observations = await db.Observations.Include(o => o.Form)
             .Where(o => o.TutorId == tutorId && o.SemesterId == semesterId)
             .ToListAsync(ct);
@@ -249,7 +268,7 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
     public async Task<FormTabs> ListFormTabsAsync(int tutorId, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var semesterId = await CurrentSemesterIdAsync(db, ct);
+        var semesterId = await CurrentSemesterIdAsync(ct);
 
         var observations = await db.Observations.AsNoTracking()
             .Where(o => o.TutorId == tutorId && o.SemesterId == semesterId)
@@ -327,7 +346,7 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             observation = new Observation
             {
                 TutorId = tutorId,
-                SemesterId = await CurrentSemesterIdAsync(db, ct),
+                SemesterId = await CurrentSemesterIdAsync(ct),
                 ProgramAssistantId = observerProgramAssistantId,
                 ScheduledDate = form.ObservedAt,
                 Status = ObservationStatus.Scheduled,
@@ -372,15 +391,8 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
 
     // ---- Helpers ---------------------------------------------------------------------------
 
-    // The semester containing today; otherwise the most recent one that has started; otherwise the latest.
-    private async Task<int?> CurrentSemesterIdAsync(ApplicationDbContext db, CancellationToken ct)
-    {
-        var today = Today;
-        var semesters = await db.Semesters.AsNoTracking().OrderByDescending(s => s.StartDate).ToListAsync(ct);
-        return (semesters.FirstOrDefault(s => s.StartDate <= today && today <= s.EndDate)
-                ?? semesters.FirstOrDefault(s => s.StartDate <= today)
-                ?? semesters.FirstOrDefault())?.SemesterId;
-    }
+    private async Task<int?> CurrentSemesterIdAsync(CancellationToken ct) =>
+        (await semesters.CurrentAsync(ct))?.SemesterId;
 
     private static void Validate(TutorRow row)
     {

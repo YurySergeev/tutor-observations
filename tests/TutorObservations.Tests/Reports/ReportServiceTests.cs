@@ -19,7 +19,8 @@ public class ReportServiceTests : IDisposable
         connection.Open();
         factory = new TestDbFactory(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
         var clock = new FakeTimeProvider(new DateTimeOffset(Today, TimeSpan.Zero));
-        reports = new ReportService(factory, new TrackingService(factory, clock), clock);
+        var semesters = new SemesterService(factory, clock);
+        reports = new ReportService(factory, new TrackingService(factory, clock, semesters), semesters);
 
         using var db = factory.CreateDbContext();
         db.Database.EnsureCreated();
@@ -107,6 +108,31 @@ public class ReportServiceTests : IDisposable
         Assert.Equal("Pat Observer", row[8]);
         Assert.Equal("CUE 112", row[10]);
         Assert.Equal("Not started", row[12]);
+    }
+
+    [Fact]
+    public async Task Observation_detail_covers_only_the_current_semester()
+    {
+        await using (var db = factory.CreateDbContext())
+        {
+            db.Semesters.Add(new Semester
+            {
+                SemesterId = 2, Name = "Spring 2026",
+                StartDate = new DateTime(2026, 1, 19), EndDate = new DateTime(2026, 5, 9),
+            });
+            db.Observations.Add(new Observation
+            {
+                ObservationId = 2, TutorId = 1, SemesterId = 2, ObservationNumber = 1,
+                Status = ObservationStatus.Completed,
+                ScheduledDate = new DateTime(2026, 3, 2), CompletedDate = new DateTime(2026, 3, 2),
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var rows = await reports.ObservationDetailAsync();
+
+        Assert.Equal(2, rows.Count);           // header and the one Fall 2026 observation
+        Assert.Equal("10/1/2026", rows[1][5]);
     }
 
     [Fact]

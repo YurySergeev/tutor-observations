@@ -85,4 +85,29 @@ public static class ObservationRules
         ProgramAssistants => tutors.Where(IsProgramAssistant),
         _ => tutors,
     };
+
+    // The lookup on the Statistics page: tutors whose last name, first name or Kent username
+    // contains the text. Blank text keeps everyone.
+    public static IEnumerable<TutorRow> Search(string? text, IEnumerable<TutorRow> tutors)
+    {
+        var wanted = text?.Trim();
+        if (string.IsNullOrEmpty(wanted))
+        {
+            return tutors;
+        }
+        return tutors.Where(t =>
+            t.LastName.Contains(wanted, StringComparison.OrdinalIgnoreCase)
+            || t.FirstName.Contains(wanted, StringComparison.OrdinalIgnoreCase)
+            || t.User.Contains(wanted, StringComparison.OrdinalIgnoreCase)
+            || t.TutorName.Contains(wanted, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // Tutors with exactly none, one, or both of the required observations, as the Statistics page
+    // counts them: PAs are never included. Null keeps everyone, PAs too.
+    public static IEnumerable<TutorRow> WithCompleted(int? observations, IEnumerable<TutorRow> tutors) => observations switch
+    {
+        null => tutors,
+        >= RequiredObservations => tutors.Where(t => !IsProgramAssistant(t) && t.ObsCount >= RequiredObservations),
+        _ => tutors.Where(t => !IsProgramAssistant(t) && t.ObsCount == observations),
+    };
 }

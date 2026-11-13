@@ -50,8 +50,9 @@ public sealed class ObserveNowTests : IDisposable
         factory = new TestDbFactory(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
         var clock = new FakeTimeProvider(new DateTimeOffset(Now, TimeSpan.Zero));
         clock.SetLocalTimeZone(TimeZoneInfo.Utc);
-        tracking = new TrackingService(factory, clock);
-        scheduling = new SchedulingService(factory);
+        var semesters = new SemesterService(factory, clock);
+        tracking = new TrackingService(factory, clock, semesters);
+        scheduling = new SchedulingService(factory, semesters);
 
         using var db = factory.CreateDbContext();
         db.Database.EnsureCreated();
@@ -156,7 +157,7 @@ public sealed class ObserveNowTests : IDisposable
         await scheduling.ClaimAsync(thursday, 5, Now);
         await ObserveNowAsync(FormStatus.Submitted, Now);
 
-        Assert.True((await scheduling.CancelAsync(ClaimId(thursday), "Observed early", Now)).Success);
+        Assert.True((await scheduling.CancelAsync(ClaimId(thursday), CancelKind.Released, "Observed early", actorObserverId: 5, actorIsAdmin: false, Now)).Success);
 
         await using var db = Db();
         var numbers = await db.Observations.Where(o => o.ObservationNumber != null).Select(o => o.ObservationNumber!.Value).OrderBy(n => n).ToListAsync();

@@ -21,6 +21,20 @@ public class SchedulingRulesTests
         new(ProgramAssistantId: 5, Booked: booked);
 
     [Fact]
+    public void Up_for_grabs_needs_a_live_future_appointment_that_someone_released_and_nobody_holds()
+    {
+        var future = Now.AddDays(3);
+
+        Assert.True(SchedulingRules.IsUpForGrabs(SessionStatus.Scheduled, future, sessionHasLiveObservation: false, sessionHasCancelledObservation: true, Now));
+
+        // Never claimed, reclaimed, already started, or the appointment itself was cancelled.
+        Assert.False(SchedulingRules.IsUpForGrabs(SessionStatus.Scheduled, future, false, sessionHasCancelledObservation: false, Now));
+        Assert.False(SchedulingRules.IsUpForGrabs(SessionStatus.Scheduled, future, sessionHasLiveObservation: true, true, Now));
+        Assert.False(SchedulingRules.IsUpForGrabs(SessionStatus.Scheduled, Now, false, true, Now));
+        Assert.False(SchedulingRules.IsUpForGrabs(SessionStatus.Canceled, future, false, true, Now));
+    }
+
+    [Fact]
     public void A_clean_future_session_is_claimable()
     {
         var result = SchedulingRules.CanClaim(Session(), Tutor(), Observer(), false, false, Now);

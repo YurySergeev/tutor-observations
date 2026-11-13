@@ -90,11 +90,13 @@ builder.Services.AddHealthChecks();
 // Tracking roster, observations and forms (pages call this instead of the DbContext).
 // In the container, local time is UTC unless TZ is set. Azure sets TZ=America/New_York.
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddScoped<TutorObservations.Web.Data.SemesterService>();
 builder.Services.AddScoped<TutorObservations.Web.Data.Tracking.TrackingService>();
 builder.Services.AddScoped<TutorObservations.Web.Data.AppointmentImporter>();
 builder.Services.AddScoped<TutorObservations.Web.Data.Scheduling.SchedulingService>();
 builder.Services.AddScoped<TutorObservations.Web.Data.Scheduling.AvailabilityService>();
 builder.Services.AddScoped<TutorObservations.Web.Data.Reports.ReportService>();
+builder.Services.AddScoped<TutorObservations.Web.Data.Statistics.StatisticsService>();
 
 if (!builder.Environment.IsDevelopment())
 {

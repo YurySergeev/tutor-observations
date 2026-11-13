@@ -6,6 +6,7 @@
 @using Microsoft.AspNetCore.Authorization
 @using TutorObservations.Web.Data
 @using TutorObservations.Web.Data.Scheduling
+@using TutorObservations.Web.Data.Tracking
 @inject SchedulingService Scheduling
 @inject TimeProvider Clock
 @inject AuthenticationStateProvider AuthState
@@ -17,9 +18,15 @@
     .sess { width: 100%; border-collapse: collapse; font-size: .9rem; }
     .sess th, .sess td { border-bottom: 1px solid #dee2e6; padding: 8px 10px; vertical-align: middle; text-align: left; }
     .sess th { background: #f1f3f5; font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; color: #495057; }
-    .sess tr.mine { background: #e7f5ff; }
-    .sess tr.overdue { background: #fff3bf; }
+    /* Tutor progress, as on the calendar: tint plus a bar down the left edge. */
+    .sess tr[style] td { background: var(--tutor-tint); }
+    .sess tr[style] td:first-child { box-shadow: inset 4px 0 var(--tutor-bar); }
+    .sess tr.mine td { background: var(--ksu-blue-tint); }
+    .sess tr.overdue td { background: #fff3bf; }
     .daybar td { background: #f8f9fa; font-weight: 600; }
+    .tierbar td { background: #e9ecef; font-weight: 600; }
+    .tierbar .count { font-weight: 400; color: #6c757d; }
+    .prio { font-size: .7rem; font-weight: 600; padding: 1px 6px; border-radius: 8px; border: 1px solid #adb5bd; color: #495057; margin-left: 6px; white-space: nowrap; }
     .why { color: #868e96; font-size: .85rem; }
     .offhours { color: #a5700f; font-size: .8rem; }
 </style>
@@ -44,10 +51,26 @@
     <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => ShiftWeek(7)">Next &rarr;</button>
     <span class="ms-2 fw-semibold">@weekStart.ToString("d MMM") &ndash; @weekStart.AddDays(6).ToString("d MMM yyyy")</span>
 
-    <select class="form-select form-select-sm ms-auto" style="width:auto" @bind="filter" @bind:after="Refresh">
-        <option value="@FilterClaimable">Claimable</option>
-        <option value="@FilterAll">All</option>
-    </select>
+    <div class="ms-auto d-flex flex-wrap gap-2">
+        <label class="visually-hidden" for="claim-filter">Which appointments</label>
+        <select id="claim-filter" class="form-select form-select-sm" style="width:auto" @bind="filter" @bind:after="ApplyFilter">
+            <option value="@FilterClaimable">Claimable</option>
+            <option value="@FilterUpForGrabs">Up for grabs</option>
+            <option value="@FilterAll">All</option>
+        </select>
+        <label class="visually-hidden" for="tutor-filter">Which tutors</label>
+        <select id="tutor-filter" class="form-select form-select-sm" style="width:auto" @bind="tutorFilter" @bind:after="ApplyFilter">
+            @foreach (var option in SessionPriority.Filters)
+            {
+                <option value="@option">@option</option>
+            }
+        </select>
+        <label class="visually-hidden" for="sort">Order</label>
+        <select id="sort" class="form-select form-select-sm" style="width:auto" @bind="sort">
+            <option value="@SortPriority">Priority</option>
+            <option value="@SortByDay">By day</option>
+        </select>
+    </div>
 </div>
 
 @if (rows is null)
@@ -57,10 +80,17 @@
 else if (visible.Count == 0)
 {
     <p class="text-secondary">
-        Nothing to show for this week.
-        @if (filter == FilterClaimable)
+        @if (tutorFilter == ObservationRules.All)
         {
-            <text>Try <strong>All</strong> to see appointments that are not claimable and why.</text>
+            <text>Nothing to show for this week.</text>
+        }
+        else
+        {
+            <text>Nothing to show for this week for <strong>@tutorFilter</strong>.</text>
+        }
+        @if (filter != FilterAll)
+        {
+            <text> Try <strong>All</strong> to see appointments that are not claimable and why.</text>
         }
     </p>
 }
@@ -78,50 +108,30 @@ else
             </tr>
         </thead>
         <tbody>
-            @foreach (var day in visible.GroupBy(r => r.StartsAt.Date).OrderBy(g => g.Key))
+            @if (sort == SortPriority)
             {
-                <tr class="daybar"><td colspan="6">@day.Key.ToString("dddd d MMMM")</td></tr>
-
-                @foreach (var row in day.OrderBy(r => r.StartsAt))
+                @foreach (var tier in visible.GroupBy(r => r.Priority).OrderBy(g => g.Key))
                 {
-                    <tr class="@RowClass(row)">
-                        <td>
-                            @row.StartsAt.ToString("h:mm tt")&ndash;@row.EndsAt.ToString("h:mm tt")
-                            @if (row.Claimable && !row.FitsAvailability)
-                            {
-                                <div class="offhours">Outside your availability</div>
-                            }
-                        </td>
-                        <td>@row.TutorName</td>
-                        <td>@(row.Course ?? "—")</td>
-                        <td>@(row.Location ?? "—")</td>
-                        <td>@(row.ObserverInitials ?? "—")</td>
-                        <td class="text-end">
-                            @if (row.IsMine)
-                            {
-                                <a class="btn btn-sm btn-outline-secondary" href="my-schedule">Yours &mdash; manage</a>
-                            }
-                            else if (row.Claimable)
-                            {
-                                @if (confirmingSessionId == row.SessionId)
-                                {
-                                    <button type="button" class="btn btn-sm btn-warning"
-                                            @onclick="() => ClaimAsync(row, confirmed: true)">Claim anyway</button>
-                                    <button type="button" class="btn btn-sm btn-link"
-                                            @onclick="() => confirmingSessionId = null">Never mind</button>
-                                }
-                                else
-                                {
-                                    <button type="button" class="btn btn-sm btn-primary"
-                                            @onclick="() => ClaimAsync(row, confirmed: false)">Claim</button>
-                                }
-                            }
-                            else
-                            {
-                                <span class="why">@row.Reason</span>
-                            }
-                        </td>
+                    <tr class="tierbar">
+                        <td colspan="6">@SessionPriority.Label(tier.Key) <span class="count">· @tier.Count()</span></td>
                     </tr>
+
+                    @foreach (var row in tier.OrderBy(r => r.StartsAt))
+                    {
+                        @Row(row, showDay: true)
+                    }
+                }
+            }
+            else
+            {
+                @foreach (var day in visible.GroupBy(r => r.StartsAt.Date).OrderBy(g => g.Key))
+                {
+                    <tr class="daybar"><td colspan="6">@day.Key.ToString("dddd d MMMM")</td></tr>
+
+                    @foreach (var row in day.OrderBy(r => r.StartsAt))
+                    {
+                        @Row(row, showDay: false)
+                    }
                 }
             }
         </tbody>
@@ -131,10 +141,15 @@ else
 @code {
     private const string FilterClaimable = "Claimable";
     private const string FilterAll = "All";
+    private const string FilterUpForGrabs = "Up for grabs";
+    private const string SortPriority = "Priority";
+    private const string SortByDay = "By day";
 
     private List<SessionRow>? rows;
     private List<SessionRow> visible = [];
     private string filter = FilterClaimable;
+    private string tutorFilter = ObservationRules.All;
+    private string sort = SortPriority;
     private DateTime weekStart;
     private int observerId;
     private int? confirmingSessionId;
@@ -184,14 +199,88 @@ else
         StateHasChanged();
     }
 
-    private void ApplyFilter() => visible = filter switch
+    private void ApplyFilter()
     {
-        FilterClaimable => rows!.Where(r => r.Claimable).ToList(),
-        _ => rows!,
-    };
+        confirmingSessionId = null;
+        visible = (rows ?? [])
+            .Where(r => filter switch
+            {
+                FilterClaimable => r.Claimable,
+                // Released by someone else and still open. Shown even when this observer cannot
+                // take it, with the reason, like any other row.
+                FilterUpForGrabs => r.UpForGrabs,
+                _ => true,
+            })
+            .Where(r => SessionPriority.Matches(tutorFilter, r))
+            .ToList();
+    }
 
     private static string RowClass(SessionRow row) =>
         row.IsMine && row.IsOverdue ? "mine overdue" : row.IsMine ? "mine" : "";
+
+    // One appointment. In the priority order the rows of a section span the week, so the day goes
+    // into the Time column; by day it is already in the day bar above.
+    private RenderFragment Row(SessionRow row, bool showDay)
+    {
+        var appearance = TutorProgressAppearance.ForSchedule(row.TutorStatus, row.CompletedCount);
+        return @<tr class="@RowClass(row)" style="@appearance?.RowStyle">
+            <td>
+                @(showDay ? row.StartsAt.ToString("ddd d MMM, h:mm tt") : row.StartsAt.ToString("h:mm tt"))&ndash;@row.EndsAt.ToString("h:mm tt")
+                @if (row.Claimable && !row.FitsAvailability)
+                {
+                    <div class="offhours">Outside your availability</div>
+                }
+            </td>
+            <td>
+                <span title="@appearance?.Label">@row.TutorName</span>
+                @if (row.Priority < SessionPriority.Last)
+                {
+                    <span class="prio" title="@SessionPriority.Label(row.Priority)">P@(row.Priority)</span>
+                }
+            </td>
+            <td>@(row.Course ?? "—")</td>
+            <td>@(row.Location ?? "—")</td>
+            <td>
+                @if (row.UpForGrabs)
+                {
+                    <RadzenBadge Text="Up for grabs" BadgeStyle="BadgeStyle.Primary" />
+                    @if (row.ReleasedByInitials is { } initials)
+                    {
+                        <div class="why">released by @initials</div>
+                    }
+                }
+                else
+                {
+                    @(row.ObserverInitials ?? "—")
+                }
+            </td>
+            <td class="text-end">
+                @if (row.IsMine)
+                {
+                    <a class="btn btn-sm btn-outline-secondary" href="my-schedule">Yours &mdash; manage</a>
+                }
+                else if (row.Claimable)
+                {
+                    @if (confirmingSessionId == row.SessionId)
+                    {
+                        <button type="button" class="btn btn-sm btn-warning"
+                                @onclick="() => ClaimAsync(row, confirmed: true)">Claim anyway</button>
+                        <button type="button" class="btn btn-sm btn-link"
+                                @onclick="() => confirmingSessionId = null">Never mind</button>
+                    }
+                    else
+                    {
+                        <button type="button" class="btn btn-sm btn-primary"
+                                @onclick="() => ClaimAsync(row, confirmed: false)">Claim</button>
+                    }
+                }
+                else
+                {
+                    <span class="why">@row.Reason</span>
+                }
+            </td>
+        </tr>;
+    }
 
     private async Task ClaimAsync(SessionRow row, bool confirmed)
     {

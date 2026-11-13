@@ -22,7 +22,8 @@ public sealed class ObservationCalendarTests : IDisposable
         db.SaveChanges();
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 10, 22, 12, 0, 0, TimeSpan.Zero));
         clock.SetLocalTimeZone(TimeZoneInfo.Utc);
-        service = new TrackingService(new Factory(options), clock);
+        var dbFactory = new Factory(options);
+        service = new TrackingService(dbFactory, clock, new SemesterService(dbFactory, clock));
     }
 
     public void Dispose() => connection.Dispose();
@@ -182,6 +183,107 @@ public sealed class ObservationCalendarTests : IDisposable
         var refreshed = Assert.Single(await service.GetCalendarEventsAsync(new(2026, 10, 1), new(2026, 11, 1)));
         Assert.Equal("PA", refreshed.TutorStatus);
         Assert.Equal(TutorProgressAppearance.For("PA", 1), refreshed.NameAppearance);
+    }
+
+    // One appointment on 27 Oct (the clock says 22 Oct) with a cancelled observation on it.
+    private async Task SeedCancelledClaimAsync(string sessionStatus, DateTime? startsAt = null, bool reclaimed = false)
+    {
+        var start = startsAt ?? new DateTime(2026, 10, 27, 10, 0, 0);
+        await using var db = Db();
+        var tutor = Tutor();
+        db.Tutors.Add(tutor);
+        await db.SaveChangesAsync();
+
+        var session = new TutoringSession
+        {
+            ExternalKey = "k1", TutorId = tutor.TutorId, StartsAt = start, EndsAt = start.AddHours(1), Status = sessionStatus,
+        };
+        db.Observations.Add(new Observation
+        {
+            Tutor = tutor, TutoringSession = session, ScheduledDate = start, Status = ObservationStatus.Canceled,
+            Notes = "Class moved", ProgramAssistant = new ProgramAssistant { Initials = "PO" },
+        });
+        if (reclaimed)
+        {
+            db.Observations.Add(new Observation
+            {
+                Tutor = tutor, TutoringSession = session, ScheduledDate = start, Status = ObservationStatus.Scheduled,
+                ProgramAssistant = new ProgramAssistant { Initials = "SS" },
+            });
+        }
+        await db.SaveChangesAsync();
+    }
+
+    private async Task<ObservationCalendarEntry> CancelledEntryAsync() =>
+        (await service.GetCalendarEventsAsync(new(2026, 10, 1), new(2026, 11, 1)))
+        .Single(e => e.Status == ObservationStatus.Canceled);
+
+    [Fact]
+    public async Task A_released_claim_nobody_has_picked_up_is_up_for_grabs()
+    {
+        await SeedCancelledClaimAsync(SessionStatus.Scheduled);
+
+        var entry = await CancelledEntryAsync();
+
+        Assert.True(entry.UpForGrabs);
+        Assert.False(entry.AppointmentCancelled);
+        Assert.Equal("Released · up for grabs", entry.StatusLabel);
+        Assert.Equal("Class moved", entry.Notes);
+        Assert.NotNull(entry.ProgramAssistantId);
+    }
+
+    [Fact]
+    public async Task A_released_claim_someone_else_took_is_just_released()
+    {
+        await SeedCancelledClaimAsync(SessionStatus.Scheduled, reclaimed: true);
+
+        var entry = await CancelledEntryAsync();
+
+        Assert.False(entry.UpForGrabs);
+        Assert.False(entry.AppointmentCancelled);
+        Assert.Equal("Released", entry.StatusLabel);
+    }
+
+    [Fact]
+    public async Task A_released_claim_whose_time_has_passed_is_just_released()
+    {
+        await SeedCancelledClaimAsync(SessionStatus.Scheduled, startsAt: new DateTime(2026, 10, 20, 10, 0, 0));
+
+        var entry = await CancelledEntryAsync();
+
+        Assert.False(entry.UpForGrabs);
+        Assert.Equal("Released", entry.StatusLabel);
+    }
+
+    [Fact]
+    public async Task A_cancelled_appointment_is_labelled_as_one_and_is_not_up_for_grabs()
+    {
+        await SeedCancelledClaimAsync(SessionStatus.Canceled);
+
+        var entry = await CancelledEntryAsync();
+
+        Assert.True(entry.AppointmentCancelled);
+        Assert.False(entry.UpForGrabs);
+        Assert.Equal("Appointment cancelled", entry.StatusLabel);
+    }
+
+    [Fact]
+    public async Task A_cancelled_observation_with_no_appointment_keeps_the_plain_label()
+    {
+        await using (var db = Db())
+        {
+            db.Observations.Add(new Observation
+            {
+                Tutor = Tutor(), ScheduledDate = new(2026, 10, 27, 10, 0, 0), Status = ObservationStatus.Canceled,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var entry = await CancelledEntryAsync();
+
+        Assert.False(entry.HasAppointment);
+        Assert.False(entry.UpForGrabs);
+        Assert.Equal("Canceled", entry.StatusLabel);
     }
 
     private sealed class Factory(DbContextOptions<ApplicationDbContext> options) : IDbContextFactory<ApplicationDbContext>

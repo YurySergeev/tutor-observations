@@ -104,7 +104,8 @@ public sealed class TrackingServiceTests : IDisposable
 
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 10, 22, 12, 0, 0, TimeSpan.Zero));
         clock.SetLocalTimeZone(TimeZoneInfo.Utc);
-        service = new TrackingService(new Factory(options), clock);
+        var dbFactory = new Factory(options);
+        service = new TrackingService(dbFactory, clock, new SemesterService(dbFactory, clock));
     }
 
     public void Dispose() => connection.Dispose();

@@ -8,7 +8,7 @@ namespace TutorObservations.Web.Data.Reports;
 // Deliberately carries no written feedback from the observation form: DidWell, CouldImprove, Goal,
 // ActionStep and Summary are a tutor's performance criticism, and a spreadsheet of that on someone's
 // laptop is outside every control the app has. See docs/plans/csv-export-plan.md.
-public class ReportService(IDbContextFactory<ApplicationDbContext> factory, TrackingService tracking, TimeProvider clock)
+public class ReportService(IDbContextFactory<ApplicationDbContext> factory, TrackingService tracking, SemesterService semesters)
 {
     private const string DateFormat = "M/d/yyyy";
 
@@ -43,11 +43,14 @@ public class ReportService(IDbContextFactory<ApplicationDbContext> factory, Trac
         return rows;
     }
 
+    // The current semester only, matching the page text and the file name.
     public async Task<List<string[]>> ObservationDetailAsync(CancellationToken ct = default)
     {
+        var semesterId = (await semesters.CurrentAsync(ct))?.SemesterId;
         await using var db = await factory.CreateDbContextAsync(ct);
 
         var observations = await db.Observations.AsNoTracking()
+            .Where(o => o.SemesterId == semesterId)
             .Include(o => o.Tutor)
             .Include(o => o.ProgramAssistant)
             .Include(o => o.Location)
@@ -88,17 +91,6 @@ public class ReportService(IDbContextFactory<ApplicationDbContext> factory, Trac
     }
 
     // Used in the file name, so a download always says which term it covers.
-    public async Task<string> CurrentSemesterNameAsync(CancellationToken ct = default)
-    {
-        await using var db = await factory.CreateDbContextAsync(ct);
-
-        var today = clock.GetLocalNow().Date;
-        var semesters = await db.Semesters.AsNoTracking().OrderByDescending(s => s.StartDate).ToListAsync(ct);
-
-        var current = semesters.FirstOrDefault(s => s.StartDate <= today && today <= s.EndDate)
-                      ?? semesters.FirstOrDefault(s => s.StartDate <= today)
-                      ?? semesters.FirstOrDefault();
-
-        return current?.Name ?? "all";
-    }
+    public async Task<string> CurrentSemesterNameAsync(CancellationToken ct = default) =>
+        (await semesters.CurrentAsync(ct))?.Name ?? "all";
 }

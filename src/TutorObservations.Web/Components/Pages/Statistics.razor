@@ -1,0 +1,418 @@
+@page "/statistics"
+@* The two list pages this one replaced. Old bookmarks land here. *@
+@page "/observation"
+@page "/observationScheduling"
+@rendermode InteractiveServer
+
+@using TutorObservations.Web.Data.Statistics
+@using TutorObservations.Web.Data.Tracking
+@inject StatisticsService StatisticsData
+@inject AuthenticationStateProvider AuthState
+@inject NavigationManager Navigation
+
+<PageTitle>Statistics · Tutoring Observation Platform</PageTitle>
+
+<h1>Statistics</h1>
+
+@if (!loaded)
+{
+    <p><em>Loading&hellip;</em></p>
+}
+else if (stats is null)
+{
+    <p class="text-secondary">
+        There is no semester yet, so there is nothing to count.
+        @if (isAdmin)
+        {
+            <text>&nbsp;Create one on <a href="admin/semesters">Semesters</a>.</text>
+        }
+    </p>
+}
+else
+{
+    var tutors = stats.Tutors;
+
+    <p class="text-secondary mb-3">
+        <strong>@stats.SemesterName</strong> &middot; @TimeText(stats)
+    </p>
+
+    <div class="d-flex flex-wrap gap-2 mb-4">
+        <a class="btn btn-primary" href="@LookupUrl(open: true)">Look up an observation</a>
+        <a class="btn btn-outline-primary" href="calendar">Calendar</a>
+        @if (isAdmin)
+        {
+            <a class="btn btn-outline-primary" href="reports">Download the data</a>
+        }
+    </div>
+
+    <div class="row g-3">
+        <div class="col-6 col-lg-3">
+            <div class="stat-tile tile-both">
+                <div class="stat-label">Requirement met</div>
+                <div class="stat-value">@tutors.Both <small>of @tutors.Total</small></div>
+                <div class="stat-note">@stats.RequirementMetPercent% of tutors have both observations</div>
+            </div>
+        </div>
+        <div class="col-6 col-lg-3">
+            <div class="stat-tile tile-one">
+                <div class="stat-label">One done</div>
+                <div class="stat-value">@tutors.One</div>
+                <div class="stat-note">tutors need one more</div>
+            </div>
+        </div>
+        <div class="col-6 col-lg-3">
+            <div class="stat-tile tile-none">
+                <div class="stat-label">None yet</div>
+                <div class="stat-value">@tutors.None</div>
+                <div class="stat-note">tutors not observed this semester</div>
+            </div>
+        </div>
+        <div class="col-6 col-lg-3">
+            <div class="stat-tile">
+                <div class="stat-label">Observations</div>
+                <div class="stat-value">@stats.ObservationsCounted <small>of @stats.ObservationsRequired</small></div>
+                <div class="stat-note">@stats.ObservationsPercent% of the required observations are done</div>
+            </div>
+        </div>
+    </div>
+
+    @if (tutors.Total > 0)
+    {
+        <div class="progress-strip mt-3" role="img"
+             aria-label="@($"{tutors.Both} tutors with both observations, {tutors.One} with one, {tutors.None} with none")">
+            <span class="seg-both" style="flex-grow:@tutors.Both"></span>
+            <span class="seg-one" style="flex-grow:@tutors.One"></span>
+            <span class="seg-none" style="flex-grow:@tutors.None"></span>
+        </div>
+        <p class="strip-key" aria-hidden="true">
+            <span><i class="seg-both"></i>Both (@tutors.Both)</span>
+            <span><i class="seg-one"></i>One (@tutors.One)</span>
+            <span><i class="seg-none"></i>None (@tutors.None)</span>
+        </p>
+    }
+
+    <div class="row g-4 mt-1">
+        <section class="col-lg-6" aria-labelledby="by-progress">
+            <h2 class="h5" id="by-progress">Tutors by progress</h2>
+            <table class="stat-table">
+                <thead>
+                    <tr>
+                        <td></td>
+                        <th scope="col">None</th>
+                        <th scope="col">One</th>
+                        <th scope="col">Both</th>
+                        <th scope="col">Total</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <th scope="row">New</th>
+                        <td>@Count(stats.NewTutors.None, ObservationRules.NewAll, 0, "new tutors with no observation")</td>
+                        <td>@Count(stats.NewTutors.One, ObservationRules.NewAll, 1, "new tutors with one observation")</td>
+                        <td>@Count(stats.NewTutors.Both, ObservationRules.NewAll, 2, "new tutors with both observations")</td>
+                        <td>@Count(stats.NewTutors.Total, ObservationRules.NewAll, null, "new tutors")</td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Returning</th>
+                        <td>@Count(stats.ReturningTutors.None, ObservationRules.ReturningAll, 0, "returning tutors with no observation")</td>
+                        <td>@Count(stats.ReturningTutors.One, ObservationRules.ReturningAll, 1, "returning tutors with one observation")</td>
+                        <td>@Count(stats.ReturningTutors.Both, ObservationRules.ReturningAll, 2, "returning tutors with both observations")</td>
+                        <td>@Count(stats.ReturningTutors.Total, ObservationRules.ReturningAll, null, "returning tutors")</td>
+                    </tr>
+                    <tr class="total">
+                        <th scope="row">Total</th>
+                        <td>@Count(tutors.None, ObservationRules.All, 0, "tutors with no observation")</td>
+                        <td>@Count(tutors.One, ObservationRules.All, 1, "tutors with one observation")</td>
+                        <td>@Count(tutors.Both, ObservationRules.All, 2, "tutors with both observations")</td>
+                        <td>@tutors.Total</td>
+                    </tr>
+                </tbody>
+            </table>
+            <p class="stat-foot">
+                Program Assistants are not observed and are not counted:
+                @Count(stats.ProgramAssistants, ObservationRules.ProgramAssistants, null, "Program Assistants").
+                Select a number to list those tutors.
+            </p>
+        </section>
+
+        <section class="col-lg-6" aria-labelledby="by-status">
+            <h2 class="h5" id="by-status">Observations this semester</h2>
+            <table class="stat-table two-col">
+                <tbody>
+                    <tr><th scope="row">Completed</th><td>@stats.Statuses.Completed</td></tr>
+                    <tr><th scope="row">Scheduled, still to come</th><td>@stats.Statuses.ScheduledUpcoming</td></tr>
+                    <tr><th scope="row">Scheduled, date passed</th><td>@stats.Statuses.ScheduledOverdue</td></tr>
+                    <tr><th scope="row">No-show</th><td>@stats.Statuses.NoShow</td></tr>
+                    <tr><th scope="row">Released by the observer</th><td>@stats.Statuses.Released</td></tr>
+                    <tr><th scope="row">Appointment cancelled</th><td>@stats.Statuses.AppointmentCancelled</td></tr>
+                    @if (stats.Statuses.Canceled > 0)
+                    {
+                        <tr><th scope="row">Cancelled (from the workbook)</th><td>@stats.Statuses.Canceled</td></tr>
+                    }
+                </tbody>
+            </table>
+        </section>
+
+        <section class="col-lg-6" aria-labelledby="attention">
+            <h2 class="h5" id="attention">Needs attention</h2>
+            <table class="stat-table two-col">
+                <tbody>
+                    <tr>
+                        <th scope="row">Ready for Observation 2</th>
+                        <td>
+                            @stats.Attention.ReadyForObservation2
+                            @if (stats.Attention.ReadyForObservation2 > 0)
+                            {
+                                <span class="split">
+                                    (@Count(stats.Attention.ReadyForObservation2New, ObservationRules.NewObservation2Needed, null, "new tutors ready for Observation 2") new,
+                                    @Count(stats.Attention.ReadyForObservation2Returning, ObservationRules.ReturningObservation2Needed, null, "returning tutors ready for Observation 2") returning)
+                                </span>
+                            }
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Waiting on the @ObservationRules.DaysBetweenObservations-day gap</th>
+                        <td>@stats.Attention.WaitingOnGap</td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Scheduled, date passed</th>
+                        <td>
+                            @if (stats.Attention.ScheduledOverdue > 0)
+                            {
+                                <a href="calendar" aria-label="@($"{stats.Attention.ScheduledOverdue} scheduled observations whose date has passed, on the calendar")">@stats.Attention.ScheduledOverdue</a>
+                            }
+                            else
+                            {
+                                <text>0</text>
+                            }
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Up for grabs now</th>
+                        <td>
+                            @if (stats.Attention.UpForGrabs > 0 && isStaff)
+                            {
+                                <a href="observe" aria-label="@($"{stats.Attention.UpForGrabs} appointments up for grabs, on Find a Session")">@stats.Attention.UpForGrabs</a>
+                            }
+                            else
+                            {
+                                @stats.Attention.UpForGrabs
+                            }
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </section>
+
+        <section class="col-lg-6" aria-labelledby="pace">
+            <h2 class="h5" id="pace">Pace</h2>
+            @{ var busiest = Math.Max(1, stats.CompletedPerWeek.Max(w => w.Completed)); }
+            <ol class="week-bars" aria-label="Completed observations in each week of the semester">
+                @foreach (var week in stats.CompletedPerWeek)
+                {
+                    <li class="@(stats.Time.Started && !stats.Time.Ended && week.Week == stats.Time.Week ? "this-week" : null)"
+                        title="@($"Week {week.Week}, from {week.StartsOn:d MMM}: {week.Completed} completed")">
+                        <span class="visually-hidden">Week @week.Week, from @week.StartsOn.ToString("d MMM"): @week.Completed completed</span>
+                        <span class="n" aria-hidden="true">@(week.Completed > 0 ? week.Completed : null)</span>
+                        <span class="bar" aria-hidden="true" style="height:@(100 * week.Completed / busiest)%"></span>
+                        <span class="w" aria-hidden="true">@week.Week</span>
+                    </li>
+                }
+            </ol>
+            <p class="stat-foot">
+                Completed observations in each week of the semester.
+                @if (stats.Time.Started)
+                {
+                    <text>&nbsp;So far: about <strong>@stats.AveragePerWeekSoFar.ToString("0.#")</strong> a week.</text>
+                }
+                @if (stats.ObservationsStillNeeded == 0)
+                {
+                    <text>&nbsp;Every required observation is done.</text>
+                }
+                else if (stats.NeededPerWeek is { } needed)
+                {
+                    <text>
+                        &nbsp;<strong>@stats.ObservationsStillNeeded</strong> still needed with
+                        @stats.Time.WeeksLeft @(stats.Time.WeeksLeft == 1 ? "week" : "weeks") left:
+                        about <strong>@needed.ToString("0.#")</strong> a week.
+                    </text>
+                }
+                else
+                {
+                    <text>&nbsp;<strong>@stats.ObservationsStillNeeded</strong> were still needed when the semester ended.</text>
+                }
+            </p>
+        </section>
+
+        @if (stats.Observers.Count > 0)
+        {
+            <section class="col-12" aria-labelledby="by-observer">
+                <h2 class="h5" id="by-observer">By observer</h2>
+                <table class="stat-table">
+                    <thead>
+                        <tr>
+                            <th scope="col" class="name">Observer</th>
+                            <th scope="col">Completed</th>
+                            <th scope="col">Scheduled</th>
+                            <th scope="col">No-show</th>
+                            <th scope="col">Released</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var observer in stats.Observers)
+                        {
+                            <tr>
+                                <th scope="row">@observer.Observer</th>
+                                <td>@observer.Completed</td>
+                                <td>@observer.Scheduled</td>
+                                <td>@observer.NoShow</td>
+                                <td>@observer.Released</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <p class="stat-foot">Shown to Graduate Assistants and the Department Head only.</p>
+            </section>
+        }
+    </div>
+
+    @if (LookupOpen)
+    {
+        <section class="lookup mt-4" id="lookup" aria-labelledby="lookup-title">
+            <div class="d-flex align-items-center gap-3 mb-2">
+                <h2 class="h5 mb-0" id="lookup-title" tabindex="-1" @ref="lookupTitle">Look up an observation</h2>
+                <a class="btn btn-sm btn-outline-secondary ms-auto" href="statistics">Close</a>
+            </div>
+
+            <form class="d-flex flex-wrap gap-2 align-items-end mb-3" @onsubmit="SearchAsync" @onsubmit:preventDefault>
+                <div>
+                    <label class="form-label small mb-1" for="lookup-q">Name or Kent username</label>
+                    <input id="lookup-q" class="form-control" type="search" autocomplete="off" @bind="searchText" @bind:event="oninput" />
+                </div>
+                <div>
+                    <label class="form-label small mb-1" for="lookup-view">Tutors</label>
+                    <select id="lookup-view" class="form-select" @bind="filter" @bind:after="Go">
+                        @foreach (var option in ObservationRules.Filters)
+                        {
+                            <option value="@option">@option</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label class="form-label small mb-1" for="lookup-done">Observations done</label>
+                    <select id="lookup-done" class="form-select" @bind="doneText" @bind:after="Go">
+                        <option value="">Any</option>
+                        <option value="0">None</option>
+                        <option value="1">One</option>
+                        <option value="2">Both</option>
+                    </select>
+                </div>
+                <button type="submit" class="btn btn-primary">Search</button>
+                <a class="btn btn-outline-primary" href="@LookupUrl(view: ObservationRules.All)">Show all</a>
+            </form>
+
+            @if (ResultsRequested)
+            {
+                <TutorLookup Filter="@filter" Completed="@Done" Search="@Q" OnChanged="@LoadAsync" />
+            }
+            else
+            {
+                <p class="text-secondary">
+                    Type part of a tutor&rsquo;s name or username and choose <strong>Search</strong>, pick a group of
+                    tutors, or choose <strong>Show all</strong>. Select a tutor&rsquo;s last name to open their
+                    observations.
+                </p>
+            }
+        </section>
+    }
+}
+
+@code {
+    // The lookup lives in the address, so a filtered list can be shared and Back closes it.
+    [SupplyParameterFromQuery(Name = "lookup")] public string? Lookup { get; set; }
+    [SupplyParameterFromQuery(Name = "view")] public string? View { get; set; }
+    [SupplyParameterFromQuery(Name = "done")] public int? Done { get; set; }
+    [SupplyParameterFromQuery(Name = "q")] public string? Q { get; set; }
+
+    private SemesterStatisticsResult? stats;
+    private bool loaded;
+    private bool isAdmin;
+    private bool isStaff;
+
+    private string filter = ObservationRules.All;
+    private string doneText = "";
+    private string? searchText;
+
+    private ElementReference lookupTitle;
+    private bool wasOpen;
+    private bool focusLookup;
+
+    // Nothing is listed until the user asks: a search, a group of tutors, or "Show all".
+    private bool ResultsRequested => View is not null || Done is not null || !string.IsNullOrWhiteSpace(Q);
+    private bool LookupOpen => Lookup is not null || ResultsRequested;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await AuthState.GetAuthenticationStateAsync()).User;
+        isAdmin = user.IsInRole(Roles.GraduateAssistant) || user.IsInRole(Roles.DepartmentHead);
+        isStaff = isAdmin || user.IsInRole(Roles.ProgramAssistant);
+        await LoadAsync();
+    }
+
+    protected override void OnParametersSet()
+    {
+        filter = ObservationRules.Filters.Contains(View) ? View! : ObservationRules.All;
+        if (Done is < 0 or > ObservationRules.RequiredObservations)
+        {
+            Done = null;
+        }
+        doneText = Done?.ToString() ?? "";
+        searchText = Q;
+
+        focusLookup = LookupOpen && !wasOpen;
+        wasOpen = LookupOpen;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusLookup && loaded && stats is not null)
+        {
+            focusLookup = false;
+            await lookupTitle.FocusAsync();
+        }
+    }
+
+    // Observer figures are for GA and Dept Head; the service returns none without this.
+    private async Task LoadAsync()
+    {
+        stats = await StatisticsData.GetAsync(includeObservers: isAdmin);
+        loaded = true;
+    }
+
+    private void SearchAsync() => Go();
+
+    private void Go() => Navigation.NavigateTo(LookupUrl(
+        view: filter,
+        done: int.TryParse(doneText, out var done) ? done : null,
+        q: searchText));
+
+    private static string LookupUrl(bool open = false, string? view = null, int? done = null, string? q = null)
+    {
+        List<string> parts = [];
+        if (view is not null) parts.Add($"view={Uri.EscapeDataString(view)}");
+        if (done is not null) parts.Add($"done={done}");
+        if (!string.IsNullOrWhiteSpace(q)) parts.Add($"q={Uri.EscapeDataString(q.Trim())}");
+        if (parts.Count == 0 && open) parts.Add("lookup=1");
+        return $"statistics?{string.Join('&', parts)}#lookup";
+    }
+
+    // A count that opens the lookup on exactly those tutors. Zero is plain text: nothing to list.
+    private RenderFragment Count(int count, string view, int? done, string what) => count == 0
+        ? @<text>0</text>
+        : @<a href="@LookupUrl(view: view, done: done)" aria-label="@($"{count} {what}: list them")">@count</a>;
+
+    private static string TimeText(SemesterStatisticsResult s) =>
+        !s.Time.Started ? $"starts {s.StartDate:d MMM yyyy}, {s.Time.TotalWeeks} weeks"
+        : s.Time.Ended ? $"ended {s.EndDate:d MMM yyyy}"
+        : $"week {s.Time.Week} of {s.Time.TotalWeeks} · {s.Time.DaysLeft} {(s.Time.DaysLeft == 1 ? "day" : "days")} left";
+}

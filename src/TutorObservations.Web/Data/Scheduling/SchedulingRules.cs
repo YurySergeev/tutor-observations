@@ -62,4 +62,18 @@ public static class SchedulingRules
 
         static ClaimDecision Deny(string reason) => new(false, reason, 0);
     }
+
+    // "Up for grabs" is derived, never stored: the appointment is still on and in the future, nobody
+    // holds it now, and an observer cancelled a claim on it earlier. Find a Session and the calendar
+    // both ask here. Whether this observer may take it is still CanClaim's decision.
+    public static bool IsUpForGrabs(
+        string sessionStatus,
+        DateTime startsAt,
+        bool sessionHasLiveObservation,
+        bool sessionHasCancelledObservation,
+        DateTime now) =>
+        sessionStatus == SessionStatus.Scheduled
+        && startsAt > now
+        && !sessionHasLiveObservation
+        && sessionHasCancelledObservation;
 }
