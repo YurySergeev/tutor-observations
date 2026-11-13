@@ -96,6 +96,7 @@ builder.Services.AddScoped<TutorObservations.Web.Data.AppointmentImporter>();
 builder.Services.AddScoped<TutorObservations.Web.Data.Scheduling.SchedulingService>();
 builder.Services.AddScoped<TutorObservations.Web.Data.Scheduling.AvailabilityService>();
 builder.Services.AddScoped<TutorObservations.Web.Data.Reports.ReportService>();
+builder.Services.AddScoped<TutorObservations.Web.Data.Statistics.StatisticsService>();
 
 if (!builder.Environment.IsDevelopment())
 {

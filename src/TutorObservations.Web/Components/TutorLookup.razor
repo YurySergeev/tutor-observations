@@ -1,10 +1,9 @@
-@page "/observation"
-@rendermode InteractiveServer
 @using TutorObservations.Web.Data.Tracking
 @inject TrackingService Tracking
 @inject TimeProvider Clock
 
-<PageTitle>Observation Tracking · Tutoring Observation Platform</PageTitle>
+@* The tutor grid, shown on the Statistics page once someone asks for it. The page decides which
+   tutors (filter, progress, search text); adding, editing and deleting a tutor happen here. *@
 
 <style>
     /* Let long text wrap instead of ending in "..." */
@@ -14,19 +13,15 @@
     .obs-grid .rz-datatable-edit td, .obs-grid .rz-data-row td { padding-top: 10px; padding-bottom: 10px; }
 </style>
 
-<h1>Observation Tracking</h1>
-
-<div class="d-flex gap-3 align-items-center mb-2">
+<div class="d-flex flex-wrap gap-3 align-items-center mb-2">
     <RadzenButton Text="Add Tutor" Icon="add" Click="@AddRow" />
-    <RadzenDropDown @bind-Value="view" Data="@ObservationRules.Filters" Change="@(args => OnViewChanged())" Style="width:320px" />
-    <span>@shown.Count of @rows.Count rows</span>
-</div>
-
-<div class="d-flex gap-2 mb-2">
-    <RadzenBadge BadgeStyle="BadgeStyle.Danger" Text="No Obs." />
-    <RadzenBadge Text="1 Complete Obs." Style="background:#fff2a8;color:#000" />
-    <RadzenBadge BadgeStyle="BadgeStyle.Success" Text="2 Complete Obs." />
-    <RadzenBadge Text="PA" Style="background:#e8cbe8;color:#000" />
+    <span role="status">@shown.Count of @rows.Count tutors</span>
+    <span class="d-flex flex-wrap gap-2">
+        <RadzenBadge BadgeStyle="BadgeStyle.Danger" Text="No Obs." />
+        <RadzenBadge Text="1 Complete Obs." Style="background:#fff2a8;color:#000" />
+        <RadzenBadge BadgeStyle="BadgeStyle.Success" Text="2 Complete Obs." />
+        <RadzenBadge Text="PA" Style="background:#e8cbe8;color:#000" />
+    </span>
 </div>
 
 @if (error is not null)
@@ -40,6 +35,7 @@
                 EditMode="DataGridEditMode.Single"
                 AllowSorting="true" AllowFiltering="true" AllowColumnResize="true"
                 AllowPaging="true" PageSize="25"
+                EmptyText="No tutors match."
                 CellRender="@CellRender" RowUpdate="@OnUpdateRow" RowCreate="@OnCreateRow">
     <Columns>
         <RadzenDataGridColumn TItem="TutorRow" Property="Number" Title="#" Width="60px" />
@@ -126,37 +122,64 @@
 </div>
 
 @code {
-    private RadzenDataGrid<TutorRow> grid = default!;
+    // One of ObservationRules.Filters.
+    [Parameter] public string Filter { get; set; } = ObservationRules.All;
+
+    // Tutors with exactly this many of the two required observations; null for any.
+    [Parameter] public int? Completed { get; set; }
+
+    // Part of a name or Kent username.
+    [Parameter] public string? Search { get; set; }
+
+    // A tutor was added, changed or deleted, so the numbers above the grid are out of date.
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private RadzenDataGrid<TutorRow>? grid;
 
     private readonly string[] statuses = { ObservationRules.StatusNew, ObservationRules.StatusPa };
-    private string view = ObservationRules.All;
     private string? error;
+    private bool loaded;
+    private (string Filter, int? Completed, string? Search) applied;
 
     private List<TutorRow> rows = new();
     private List<TutorRow> shown = new();
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task OnParametersSetAsync()
     {
-        await LoadRows();
+        if (!loaded)
+        {
+            loaded = true;
+            rows = await Tracking.GetRowsAsync();
+        }
+        else if (applied == (Filter, Completed, Search))
+        {
+            return;
+        }
+
         ApplyView();
+        if (grid is not null)
+        {
+            await grid.FirstPage(forceReload: true);
+        }
     }
 
-    private async Task LoadRows()
-    {
-        rows = await Tracking.GetRowsAsync();
-    }
-
-    // Paige's filters (New / Returning, Observation 1 or 2 needed, both completed) plus PAs.
+    // Paige's filters (New / Returning, Observation 1 or 2 needed, both completed) plus PAs, then
+    // the progress count and the search text from the Statistics page.
     private void ApplyView()
     {
-        shown = ObservationRules.Apply(view, rows, Clock.GetLocalNow().Date).ToList();
+        applied = (Filter, Completed, Search);
+        var filtered = ObservationRules.Apply(Filter, rows, Clock.GetLocalNow().Date);
+        shown = ObservationRules.Search(Search, ObservationRules.WithCompleted(Completed, filtered)).ToList();
     }
 
     private async Task Reload()
     {
-        await LoadRows();
+        rows = await Tracking.GetRowsAsync();
         ApplyView();
-        await grid.Reload();
+        if (grid is not null)
+        {
+            await grid.Reload();
+        }
     }
 
     // Runs a database change; on a rule violation shows the message and reloads the grid from the database.
@@ -172,12 +195,7 @@
             error = ex.Message;
         }
         await Reload();
-    }
-
-    private async Task OnViewChanged()
-    {
-        ApplyView();
-        await grid.Reload();
+        await OnChanged.InvokeAsync();
     }
 
     // Soft tint on the whole row plus a colored bar on the first column.
@@ -201,16 +219,16 @@
     private async Task AddRow()
     {
         // The row is saved to the database in OnCreateRow.
-        await grid.InsertRow(new TutorRow());
+        await grid!.InsertRow(new TutorRow());
     }
 
-    private async Task EditRow(TutorRow obs) => await grid.EditRow(obs);
+    private async Task EditRow(TutorRow obs) => await grid!.EditRow(obs);
 
-    private async Task SaveRow(TutorRow obs) => await grid.UpdateRow(obs);
+    private async Task SaveRow(TutorRow obs) => await grid!.UpdateRow(obs);
 
     private async Task CancelEdit(TutorRow obs)
     {
-        grid.CancelEditRow(obs);
+        grid!.CancelEditRow(obs);
         await Reload();   // throws away unsaved changes (and a canceled new row)
     }
 

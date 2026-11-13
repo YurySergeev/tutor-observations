@@ -89,6 +89,47 @@ public class SchedulingServiceTests : IDisposable
         Assert.Equal(1, await db.Observations.CountAsync());
     }
 
+    // The check in ClaimAsync covers two clicks a minute apart. Two clicks in the same instant both
+    // pass that check, so the database has the last word: a unique index on live claims.
+    [Fact]
+    public async Task The_database_refuses_a_second_live_claim_on_the_same_appointment()
+    {
+        AddObserver(6, "SS");
+        await using var db = factory.CreateDbContext();
+        db.Observations.Add(new Observation
+        {
+            TutorId = 1, ProgramAssistantId = 5, TutoringSessionId = 10, SemesterId = 1,
+            ScheduledDate = Now.AddDays(3), Status = ObservationStatus.Scheduled,
+        });
+        db.Observations.Add(new Observation
+        {
+            TutorId = 1, ProgramAssistantId = 6, TutoringSessionId = 10, SemesterId = 1,
+            ScheduledDate = Now.AddDays(3), Status = ObservationStatus.Scheduled,
+        });
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+
+        await using var check = factory.CreateDbContext();
+        Assert.Equal(0, await check.Observations.CountAsync());
+    }
+
+    [Fact]
+    public async Task The_second_observer_is_told_why_and_the_board_shows_who_has_it()
+    {
+        AddObserver(6, "SS");
+        Assert.True((await service.ClaimAsync(10, 5, Now)).Success);
+
+        // A minute later, from a page that still shows the Claim button.
+        var second = await service.ClaimAsync(10, 6, Now.AddMinutes(1));
+
+        Assert.False(second.Success);
+        Assert.Equal("Someone is already observing this appointment.", second.Error);
+
+        var row = Assert.Single(await service.ListBoardAsync(6, Now.Date, Now.Date.AddDays(14), Now.AddMinutes(1)));
+        Assert.False(row.Claimable);
+        Assert.Equal("PO", row.ObserverInitials);
+    }
+
     [Fact]
     public async Task Claiming_a_session_that_does_not_exist_is_refused()
     {
@@ -103,7 +144,7 @@ public class SchedulingServiceTests : IDisposable
     {
         await service.ClaimAsync(10, 5, Now);
 
-        var cancelled = await service.CancelAsync(ClaimedObservationId(), reason: "Double booked", now: Now);
+        var cancelled = await service.CancelAsync(ClaimedObservationId(), CancelKind.Released, "Double booked", actorObserverId: 5, actorIsAdmin: false, Now);
         Assert.True(cancelled.Success);
 
         var reclaimed = await service.ClaimAsync(10, 5, Now);
@@ -115,7 +156,7 @@ public class SchedulingServiceTests : IDisposable
     {
         await service.ClaimAsync(10, 5, Now);
 
-        var result = await service.CancelAsync(ClaimedObservationId(), reason: "   ", now: Now);
+        var result = await service.CancelAsync(ClaimedObservationId(), CancelKind.Released, "   ", actorObserverId: 5, actorIsAdmin: false, Now);
 
         Assert.False(result.Success);
     }
@@ -186,7 +227,7 @@ public class SchedulingServiceTests : IDisposable
     [Fact]
     public async Task Closing_an_observation_that_does_not_exist_is_refused()
     {
-        var result = await service.CancelAsync(observationId: 999, reason: "Nothing to cancel", now: Now);
+        var result = await service.CancelAsync(observationId: 999, CancelKind.Released, "Nothing to cancel", actorObserverId: 5, actorIsAdmin: false, Now);
 
         Assert.False(result.Success);
     }
@@ -335,7 +376,7 @@ public class SchedulingServiceTests : IDisposable
             id = observation.ObservationId;
         }
 
-        var result = await service.CancelAsync(id, "Tutor left the programme", Now);
+        var result = await service.CancelAsync(id, CancelKind.Released, "Tutor left the programme", actorObserverId: 5, actorIsAdmin: false, Now);
 
         Assert.True(result.Success);
         await using var check = factory.CreateDbContext();
@@ -490,5 +531,248 @@ public class SchedulingServiceTests : IDisposable
 
         Assert.False(rows.Single(r => r.SessionId == 10).Claimable);
         Assert.True(rows.Single(r => r.SessionId == 20).Claimable);
+    }
+
+    [Fact]
+    public async Task The_board_gives_each_row_its_tutors_status_count_and_priority()
+    {
+        using (var db = factory.CreateDbContext())
+        {
+            // Tutor 1 (returning) has one observation; tutor 2 is new with none.
+            db.Observations.Add(new Observation
+            {
+                TutorId = 1, SemesterId = 1, ObservationNumber = 1, Status = ObservationStatus.Completed,
+                ScheduledDate = new DateTime(2026, 9, 10), CompletedDate = new DateTime(2026, 9, 10)
+            });
+            db.Tutors.Add(new Tutor { TutorId = 2, LastName = "Newer", FirstName = "Nora", User = "nnewer", Status = "New" });
+            db.TutoringSessions.Add(new TutoringSession
+            {
+                Id = 11, ExternalKey = "k11", TutorId = 2,
+                StartsAt = Now.AddDays(4), EndsAt = Now.AddDays(4).AddHours(1),
+                Status = SessionStatus.Scheduled
+            });
+            db.SaveChanges();
+        }
+
+        var rows = await service.ListBoardAsync(5, Now.Date, Now.Date.AddDays(14), Now);
+
+        var returning = rows.Single(r => r.SessionId == 10);
+        Assert.Null(returning.TutorStatus);
+        Assert.Equal(1, returning.CompletedCount);
+        Assert.Equal(SessionPriority.ReturningOneObservation, returning.Priority);
+
+        var brandNew = rows.Single(r => r.SessionId == 11);
+        Assert.Equal("New", brandNew.TutorStatus);
+        Assert.Equal(0, brandNew.CompletedCount);
+        Assert.Equal(SessionPriority.NewNoObservations, brandNew.Priority);
+    }
+
+    [Fact]
+    public async Task The_board_counts_and_prioritises_within_each_sessions_own_semester()
+    {
+        SeedReturningTutorWithSpringSession();
+
+        var rows = await service.ListBoardAsync(5, Now, new DateTime(2027, 2, 1), Now);
+
+        // Both Fall observations count for the Fall appointment, none of them for the Spring one.
+        var fall = rows.Single(r => r.SessionId == 10);
+        Assert.Equal(2, fall.CompletedCount);
+        Assert.Equal(SessionPriority.Last, fall.Priority);
+
+        var spring = rows.Single(r => r.SessionId == 20);
+        Assert.Equal(0, spring.CompletedCount);
+        Assert.Equal(SessionPriority.ReturningNoObservations, spring.Priority);
+    }
+
+    // ---- Cancel kinds and "up for grabs" ----------------------------------------------------
+
+    private Task<List<SessionRow>> BoardAsync(int observerId, DateTime? now = null) =>
+        service.ListBoardAsync(observerId, Now.Date, Now.Date.AddDays(14), now ?? Now);
+
+    [Fact]
+    public async Task Releasing_keeps_the_appointment_and_puts_it_up_for_grabs()
+    {
+        await service.ClaimAsync(10, 5, Now);
+        AddObserver(6, "SS");
+
+        var released = await service.CancelAsync(ClaimedObservationId(), CancelKind.Released, "Class moved", actorObserverId: 5, actorIsAdmin: false, Now);
+        Assert.True(released.Success, released.Error);
+
+        await using (var db = factory.CreateDbContext())
+        {
+            Assert.Equal(SessionStatus.Scheduled, (await db.TutoringSessions.SingleAsync(s => s.Id == 10)).Status);
+        }
+
+        var row = Assert.Single(await BoardAsync(observerId: 6));
+        Assert.True(row.Claimable);
+        Assert.True(row.UpForGrabs);
+        Assert.Equal("PO", row.ReleasedByInitials);
+        Assert.Null(row.ObserverInitials);
+
+        // Someone else picks it up, and it is an ordinary claimed appointment again.
+        Assert.True((await service.ClaimAsync(10, 6, Now)).Success);
+
+        var after = Assert.Single(await BoardAsync(observerId: 6));
+        Assert.False(after.UpForGrabs);
+        Assert.Null(after.ReleasedByInitials);
+        Assert.True(after.IsMine);
+    }
+
+    [Fact]
+    public async Task An_appointment_nobody_released_is_free_but_not_up_for_grabs()
+    {
+        var row = Assert.Single(await BoardAsync(observerId: 5));
+
+        Assert.True(row.Claimable);
+        Assert.False(row.UpForGrabs);
+        Assert.Null(row.ReleasedByInitials);
+    }
+
+    [Fact]
+    public async Task Marking_the_appointment_cancelled_takes_it_off_the_board_for_everyone()
+    {
+        await service.ClaimAsync(10, 5, Now);
+        AddObserver(6, "SS");
+
+        var result = await service.CancelAsync(ClaimedObservationId(), CancelKind.AppointmentCancelled, reason: null, actorObserverId: 5, actorIsAdmin: false, Now);
+        Assert.True(result.Success, result.Error);
+
+        await using (var db = factory.CreateDbContext())
+        {
+            Assert.Equal(SessionStatus.Canceled, (await db.TutoringSessions.SingleAsync(s => s.Id == 10)).Status);
+            var observation = await db.Observations.SingleAsync();
+            Assert.Equal(ObservationStatus.Canceled, observation.Status);
+            Assert.Null(observation.ObservationNumber);
+            // No reason is needed for this kind; the default says what happened.
+            Assert.Equal(SchedulingService.AppointmentCancelledReason, observation.Notes);
+        }
+
+        var row = Assert.Single(await BoardAsync(observerId: 6));
+        Assert.False(row.Claimable);
+        Assert.Equal("This appointment was cancelled.", row.Reason);
+        Assert.False(row.UpForGrabs);
+
+        var claim = await service.ClaimAsync(10, 6, Now);
+        Assert.False(claim.Success);
+    }
+
+    [Fact]
+    public async Task A_reason_given_for_a_cancelled_appointment_is_kept()
+    {
+        await service.ClaimAsync(10, 5, Now);
+
+        await service.CancelAsync(ClaimedObservationId(), CancelKind.AppointmentCancelled, "Student withdrew", actorObserverId: 5, actorIsAdmin: false, Now);
+
+        await using var db = factory.CreateDbContext();
+        Assert.Equal("Student withdrew", (await db.Observations.SingleAsync()).Notes);
+    }
+
+    [Fact]
+    public async Task Another_pa_cannot_cancel_someone_elses_observation()
+    {
+        await service.ClaimAsync(10, 5, Now);
+        AddObserver(6, "SS");
+
+        var result = await service.CancelAsync(ClaimedObservationId(), CancelKind.Released, "Not mine", actorObserverId: 6, actorIsAdmin: false, Now);
+
+        Assert.False(result.Success);
+        Assert.Equal("You can only cancel your own observations.", result.Error);
+        await using var db = factory.CreateDbContext();
+        Assert.Equal(ObservationStatus.Scheduled, (await db.Observations.SingleAsync()).Status);
+    }
+
+    [Theory]
+    [InlineData(CancelKind.Released)]
+    [InlineData(CancelKind.AppointmentCancelled)]
+    public async Task A_ga_or_dept_head_can_cancel_anyones_observation(CancelKind kind)
+    {
+        await service.ClaimAsync(10, 5, Now);
+        AddObserver(6, "SS");
+
+        var result = await service.CancelAsync(ClaimedObservationId(), kind, "Observer is out sick", actorObserverId: 6, actorIsAdmin: true, Now);
+
+        Assert.True(result.Success, result.Error);
+        await using var db = factory.CreateDbContext();
+        Assert.Equal(ObservationStatus.Canceled, (await db.Observations.SingleAsync()).Status);
+    }
+
+    [Fact]
+    public async Task Workbook_history_can_be_marked_appointment_cancelled_with_no_appointment_to_change()
+    {
+        int id;
+        await using (var db = factory.CreateDbContext())
+        {
+            db.Tutors.Add(new Tutor { TutorId = 3, LastName = "Paper", FirstName = "Only", User = "ponly" });
+            var observation = new Observation
+            {
+                TutorId = 3, ProgramAssistantId = 5, SemesterId = 1,
+                Status = ObservationStatus.Scheduled, ScheduledDate = Now.AddDays(2),
+            };
+            db.Observations.Add(observation);
+            await db.SaveChangesAsync();
+            id = observation.ObservationId;
+        }
+
+        var result = await service.CancelAsync(id, CancelKind.AppointmentCancelled, reason: null, actorObserverId: 5, actorIsAdmin: false, Now);
+
+        Assert.True(result.Success, result.Error);
+        await using var check = factory.CreateDbContext();
+        Assert.Equal(ObservationStatus.Canceled, (await check.Observations.SingleAsync(o => o.ObservationId == id)).Status);
+        // The one imported appointment belongs to someone else and is untouched.
+        Assert.Equal(SessionStatus.Scheduled, (await check.TutoringSessions.SingleAsync()).Status);
+    }
+
+    [Fact]
+    public async Task A_released_appointment_whose_time_has_passed_is_not_up_for_grabs()
+    {
+        await service.ClaimAsync(10, 5, Now);
+        await service.CancelAsync(ClaimedObservationId(), CancelKind.Released, "Class moved", actorObserverId: 5, actorIsAdmin: false, Now);
+
+        // The appointment is on day 3; look again on day 4.
+        var row = Assert.Single(await BoardAsync(observerId: 5, now: Now.AddDays(4)));
+
+        Assert.False(row.UpForGrabs);
+        Assert.False(row.Claimable);
+    }
+
+    [Fact]
+    public async Task The_latest_release_names_who_released_it()
+    {
+        AddObserver(6, "SS");
+        await service.ClaimAsync(10, 5, Now);
+        await service.CancelAsync(ClaimedObservationId(), CancelKind.Released, "Class moved", actorObserverId: 5, actorIsAdmin: false, Now);
+        await service.ClaimAsync(10, 6, Now);
+        await service.CancelAsync(ClaimedObservationId(), CancelKind.Released, "Double booked", actorObserverId: 6, actorIsAdmin: false, Now);
+
+        var row = Assert.Single(await BoardAsync(observerId: 5));
+
+        Assert.True(row.UpForGrabs);
+        Assert.Equal("SS", row.ReleasedByInitials);
+    }
+
+    [Fact]
+    public async Task My_schedule_says_which_kind_of_cancellation_it_was()
+    {
+        await using (var db = factory.CreateDbContext())
+        {
+            db.Tutors.Add(new Tutor { TutorId = 2, LastName = "Other", FirstName = "Olive", User = "oother" });
+            db.TutoringSessions.Add(new TutoringSession
+            {
+                Id = 11, ExternalKey = "k11", TutorId = 2,
+                StartsAt = Now.AddDays(4), EndsAt = Now.AddDays(4).AddHours(1),
+                Status = SessionStatus.Scheduled
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await service.ClaimAsync(10, 5, Now);
+        await service.CancelAsync(ClaimedObservationId(), CancelKind.Released, "Class moved", actorObserverId: 5, actorIsAdmin: false, Now);
+        await service.ClaimAsync(11, 5, Now);
+        await service.CancelAsync(ClaimedObservationId(), CancelKind.AppointmentCancelled, reason: null, actorObserverId: 5, actorIsAdmin: false, Now);
+
+        var mine = await service.ListMineAsync(5, Now);
+
+        Assert.False(mine.Single(r => r.TutorName == "Tutor, Test").AppointmentCancelled);
+        Assert.True(mine.Single(r => r.TutorName == "Other, Olive").AppointmentCancelled);
     }
 }

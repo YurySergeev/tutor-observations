@@ -24,8 +24,9 @@
 
 <h1>My Schedule</h1>
 <p class="text-secondary" style="max-width:62ch">
-    The observations you have claimed. Cancel any of them at any time &mdash; the appointment goes
-    back on <a href="observe">Find a Session</a> for someone else to pick up.
+    The observations you have claimed. Cancel any of them at any time. If you can't make it, the
+    appointment goes up for grabs on <a href="observe">Find a Session</a> for someone else to pick
+    up; if the student or tutor cancelled the appointment itself, it comes off the list.
 </p>
 
 @if (!string.IsNullOrEmpty(errorMessage))
@@ -80,15 +81,8 @@ else
                     <td class="text-end">
                         @if (cancellingId == row.ObservationId)
                         {
-                            <div class="d-flex gap-2 justify-content-end align-items-start flex-wrap">
-                                <input class="form-control form-control-sm" style="max-width:17rem"
-                                       placeholder="Why are you cancelling?" @bind="cancelReason"
-                                       aria-label="Reason for cancelling" />
-                                <button type="button" class="btn btn-sm btn-danger" disabled="@busy"
-                                        @onclick="() => ConfirmCancelAsync(row)">Cancel it</button>
-                                <button type="button" class="btn btn-sm btn-link" disabled="@busy"
-                                        @onclick="StopCancelling">Never mind</button>
-                            </div>
+                            <CancelObservationForm Busy="@busy" OnDismiss="StopCancelling"
+                                                   OnConfirm="@(choice => ConfirmCancelAsync(row, choice.Kind, choice.Reason))" />
                         }
                         else
                         {
@@ -132,7 +126,7 @@ else if (rows is not null)
                 <tr class="done">
                     <td>@((row.CompletedDate ?? row.StartsAt)?.ToString("ddd d MMM") ?? "—")</td>
                     <td>@row.TutorName</td>
-                    <td>@Outcome(row.Status)</td>
+                    <td>@Outcome(row)</td>
                     <td>@(row.ObservationNumber?.ToString() ?? "—")</td>
                     <td>@(row.Notes ?? "")</td>
                 </tr>
@@ -214,7 +208,7 @@ else if (blocks is not null)
     private string? statusMessage;
 
     private int? cancellingId;
-    private string cancelReason = "";
+    private bool isAdmin;
 
     private DayOfWeek newDay = DayOfWeek.Monday;
     private TimeOnly newStart = new(9, 0);
@@ -237,6 +231,7 @@ else if (blocks is not null)
         }
 
         observerId = id;
+        isAdmin = auth.User.IsInRole(Roles.GraduateAssistant) || auth.User.IsInRole(Roles.DepartmentHead);
         await LoadAsync();
     }
 
@@ -246,32 +241,33 @@ else if (blocks is not null)
         blocks = await Availability.ListAsync(observerId);
     }
 
-    private static string Outcome(ObservationStatus status) => status switch
+    // A cancelled claim says which kind it was. Workbook history has no appointment to tell by.
+    private static string Outcome(MyObservationRow row) => row.Status switch
     {
         ObservationStatus.Completed => "Completed",
+        ObservationStatus.Canceled when row.AppointmentCancelled => "Appointment cancelled",
+        ObservationStatus.Canceled when row.EndsAt is not null => "Released",
         ObservationStatus.Canceled => "Cancelled",
         ObservationStatus.NoShow => "No-show",
-        _ => status.ToString(),
+        _ => row.Status.ToString(),
     };
 
     private void StartCancelling(MyObservationRow row)
     {
         errorMessage = statusMessage = null;
         cancellingId = row.ObservationId;
-        cancelReason = "";
     }
 
-    private void StopCancelling()
-    {
-        cancellingId = null;
-        cancelReason = "";
-    }
+    private void StopCancelling() => cancellingId = null;
 
-    private async Task ConfirmCancelAsync(MyObservationRow row)
+    private async Task ConfirmCancelAsync(MyObservationRow row, CancelKind kind, string? reason)
     {
         await RunAsync(
-            () => Scheduling.CancelAsync(row.ObservationId, cancelReason, Now),
-            $"Cancelled {row.TutorName}. The appointment is free again.");
+            () => Scheduling.CancelAsync(row.ObservationId, kind, reason, observerId, isAdmin, Now),
+            kind == CancelKind.AppointmentCancelled ? $"Marked {row.TutorName} as cancelled."
+            // Workbook history has no appointment to hand back.
+            : row.EndsAt is null ? $"Cancelled {row.TutorName}."
+            : $"Released {row.TutorName}. It is up for grabs on Find a Session.");
 
         // Leave the box open when it was refused, so the reason can be typed without starting over.
         if (errorMessage is null)

@@ -5,6 +5,16 @@ namespace TutorObservations.Web.Data.Scheduling;
 
 public sealed record SchedulingResult(bool Success, string? Error);
 
+// Why an observation is being cancelled. Nothing extra is stored: afterwards the two are told apart
+// by the linked appointment, which stays Scheduled when released and is Canceled otherwise.
+public enum CancelKind
+{
+    // The observer cannot make it. The appointment stays on and goes up for grabs.
+    Released,
+    // The student or tutor cancelled the appointment itself, so nobody can claim it.
+    AppointmentCancelled,
+}
+
 // One of the signed-in observer's own observations, as My Schedule shows it.
 public sealed record MyObservationRow(
     int ObservationId,
@@ -17,9 +27,12 @@ public sealed record MyObservationRow(
     ObservationStatus Status,
     DateTime? CompletedDate,
     string? Notes,
-    bool IsOverdue);
+    bool IsOverdue,
+    bool AppointmentCancelled);
 
 // One appointment as the scheduling board shows it, already judged for the signed-in observer.
+// TutorStatus, CompletedCount and Priority describe the tutor in the appointment's own semester.
+// UpForGrabs: an observer released it and nobody has picked it up (SchedulingRules.IsUpForGrabs).
 public sealed record SessionRow(
     int SessionId,
     int TutorId,
@@ -33,7 +46,12 @@ public sealed record SessionRow(
     bool Claimable,
     string? Reason,
     bool FitsAvailability,
-    bool IsOverdue);
+    bool IsOverdue,
+    string? TutorStatus,
+    int CompletedCount,
+    int Priority,
+    bool UpForGrabs,
+    string? ReleasedByInitials);
 
 // The only thing that writes scheduling state. Every decision comes from SchedulingRules;
 // this adds the database reads the rules need and settles races with the filtered unique indexes.
@@ -144,6 +162,22 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
             })
             .ToDictionaryAsync(x => x.SessionId);
 
+        // Cancelled observations on these appointments: the most recent one per appointment says
+        // who released it. Whether that makes it "up for grabs" is decided per row below.
+        var releasedBy = (await db.Observations.AsNoTracking()
+                .Where(o => o.TutoringSessionId != null
+                         && sessionIds.Contains(o.TutoringSessionId!.Value)
+                         && o.Status == ObservationStatus.Canceled)
+                .Select(o => new
+                {
+                    SessionId = o.TutoringSessionId!.Value,
+                    o.ObservationId,
+                    Initials = o.ProgramAssistant != null ? o.ProgramAssistant.Initials : null,
+                })
+                .ToListAsync())
+            .GroupBy(x => x.SessionId)
+            .ToDictionary(g => g.Key, g => g.MaxBy(x => x.ObservationId)!.Initials);
+
         // Completed observations per tutor, so the rules see the same counts as the tracking grid.
         // Each session only counts the ones in its own semester (picked below).
         var completed = await db.Observations.AsNoTracking()
@@ -192,6 +226,7 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
                 Status = tutor.Status,
                 Observ1 = mine.FirstOrDefault(c => c.ObservationNumber == 1)?.CompletedDate,
                 Observ2 = mine.FirstOrDefault(c => c.ObservationNumber == 2)?.CompletedDate,
+                CompletedCount = mine.Count,
             };
 
             live.TryGetValue(session.Id, out var claim);
@@ -202,6 +237,12 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
                 observerFacts,
                 tutorHasLiveObservation: liveByTutor.Contains(tutor.TutorId),
                 sessionHasLiveObservation: claim is not null,
+                now);
+
+            var upForGrabs = SchedulingRules.IsUpForGrabs(
+                session.Status, session.StartsAt,
+                sessionHasLiveObservation: claim is not null,
+                sessionHasCancelledObservation: releasedBy.ContainsKey(session.Id),
                 now);
 
             rows.Add(new SessionRow(
@@ -220,7 +261,12 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
                     b.Day == session.StartsAt.DayOfWeek
                     && b.StartTime <= TimeOnly.FromDateTime(session.StartsAt)
                     && TimeOnly.FromDateTime(session.EndsAt) <= b.EndTime),
-                IsOverdue: claim is not null && session.EndsAt < now));
+                IsOverdue: claim is not null && session.EndsAt < now,
+                TutorStatus: tutorRow.Status,
+                CompletedCount: tutorRow.CompletedCount,
+                Priority: SessionPriority.For(tutorRow),
+                UpForGrabs: upForGrabs,
+                ReleasedByInitials: upForGrabs ? releasedBy[session.Id] : null));
         }
 
         return rows;
@@ -356,7 +402,9 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
                     Notes: o.Notes,
                     IsOverdue: o.Status == ObservationStatus.Scheduled
                                && (o.TutoringSession?.EndsAt ?? startsAt) is { } ends
-                               && ends < now);
+                               && ends < now,
+                    AppointmentCancelled: o.Status == ObservationStatus.Canceled
+                                          && o.TutoringSession?.Status == SessionStatus.Canceled);
             })
             // Scheduled soonest-first so the next thing to do is at the top; finished newest-first.
             .OrderBy(r => r.Status == ObservationStatus.Scheduled ? 0 : 1)
@@ -367,19 +415,14 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
 
     // Keyed on the observation rather than the appointment, because observations loaded from the old
     // workbook have no appointment behind them and must still be closeable.
-    public Task<SchedulingResult> CancelAsync(int observationId, string reason, DateTime now) =>
-        CloseAsync(observationId, ObservationStatus.Canceled, reason, now, requireStarted: false);
-
-    public Task<SchedulingResult> MarkNoShowAsync(int observationId, DateTime now) =>
-        CloseAsync(observationId, ObservationStatus.NoShow, null, now, requireStarted: true);
-
-    public Task<SchedulingResult> CompleteAsync(int observationId, DateTime now) =>
-        CloseAsync(observationId, ObservationStatus.Completed, null, now, requireStarted: true);
-
-    // All three end states are terminal. Completing gives the observation its number (highest + 1,
-    // see ObservationNumbering); cancel and no-show leave it without one.
-    private async Task<SchedulingResult> CloseAsync(
-        int observationId, ObservationStatus target, string? reason, DateTime now, bool requireStarted)
+    //
+    // Only the assigned observer may cancel, or a GA / Dept Head for anyone (actorIsAdmin). The check
+    // is here, where the work is done, so a page cannot skip it by showing a button.
+    //   Released:             needs a reason; the appointment is untouched and goes up for grabs.
+    //   AppointmentCancelled: the appointment is cancelled too, so nobody can claim it. A later
+    //                         Navigate import that still lists it sets it back to Scheduled.
+    public async Task<SchedulingResult> CancelAsync(
+        int observationId, CancelKind kind, string? reason, int actorObserverId, bool actorIsAdmin, DateTime now)
     {
         await using var db = await factory.CreateDbContextAsync();
 
@@ -391,14 +434,56 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
         {
             return new SchedulingResult(false, "That observation is no longer scheduled.");
         }
-        if (target == ObservationStatus.Canceled && string.IsNullOrWhiteSpace(reason))
+        if (!actorIsAdmin && observation.ProgramAssistantId != actorObserverId)
+        {
+            return new SchedulingResult(false, "You can only cancel your own observations.");
+        }
+        if (kind == CancelKind.Released && string.IsNullOrWhiteSpace(reason))
         {
             return new SchedulingResult(false, "Give a reason for cancelling.");
         }
 
+        observation.Status = ObservationStatus.Canceled;
+        observation.ObservationNumber = null;
+        observation.Notes = string.IsNullOrWhiteSpace(reason) ? AppointmentCancelledReason : reason.Trim();
+
+        // Workbook history has no appointment behind it, so only the observation changes.
+        if (kind == CancelKind.AppointmentCancelled && observation.TutoringSession is { } session)
+        {
+            session.Status = SessionStatus.Canceled;
+        }
+
+        await db.SaveChangesAsync();
+        return new SchedulingResult(true, null);
+    }
+
+    public const string AppointmentCancelledReason = "Appointment cancelled by the student or tutor.";
+
+    public Task<SchedulingResult> MarkNoShowAsync(int observationId, DateTime now) =>
+        CloseAsync(observationId, ObservationStatus.NoShow, now);
+
+    public Task<SchedulingResult> CompleteAsync(int observationId, DateTime now) =>
+        CloseAsync(observationId, ObservationStatus.Completed, now);
+
+    // Completed and no-show, which both need the appointment to have started. Like cancelling, they
+    // are terminal. Completing gives the observation its number (highest + 1, see
+    // ObservationNumbering); a no-show leaves it without one.
+    private async Task<SchedulingResult> CloseAsync(int observationId, ObservationStatus target, DateTime now)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+
+        var observation = await db.Observations
+            .Include(o => o.TutoringSession)
+            .FirstOrDefaultAsync(o => o.ObservationId == observationId && o.Status == ObservationStatus.Scheduled);
+
+        if (observation is null)
+        {
+            return new SchedulingResult(false, "That observation is no longer scheduled.");
+        }
+
         // Workbook history has no appointment, so fall back to the date recorded on the observation.
         var startsAt = observation.TutoringSession?.StartsAt ?? observation.ScheduledDate;
-        if (requireStarted && startsAt is { } start && now < start)
+        if (startsAt is { } start && now < start)
         {
             return new SchedulingResult(false, "This appointment has not started yet.");
         }
@@ -413,10 +498,6 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
         else
         {
             observation.ObservationNumber = null;
-            if (target == ObservationStatus.Canceled)
-            {
-                observation.Notes = reason;
-            }
         }
 
         await db.SaveChangesAsync();

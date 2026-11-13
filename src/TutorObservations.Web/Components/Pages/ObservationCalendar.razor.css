@@ -1,5 +1,5 @@
 .calendar-view {
-    --calendar-accent: var(--rz-primary, #4340d2);
+    --calendar-accent: var(--rz-primary, #003976);
     --calendar-border: var(--rz-base-300, #dfe2e6);
     margin-top: 1.5rem;
 }
@@ -54,6 +54,8 @@
 .agenda-entry + .agenda-entry { border-top: 1px solid var(--calendar-border); }
 .agenda-entry:nth-child(even) { background: #f9f9f9; }
 .calendar-event[style], .agenda-entry[style] { background: var(--tutor-tint); box-shadow: inset 4px 0 var(--tutor-bar); color: #212529; }
+/* Every observation entry now carries a progress style, so keep past ones gray; the bar still shows progress. */
+.calendar-event.past-event[style] { background: #e9eaed; color: #525760; }
 .agenda-entry.highlighted { outline: 2px solid var(--calendar-accent); outline-offset: -2px; }
 .agenda-title { margin-bottom: .75rem; font-size: .85rem; }
 .agenda-entry dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: .75rem; margin: 0; font-size: .85rem; }

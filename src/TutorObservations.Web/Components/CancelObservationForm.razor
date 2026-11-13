@@ -1,0 +1,47 @@
+@using TutorObservations.Web.Data.Scheduling
+
+@* The two ways to cancel an observation, shared by My Schedule and the calendar's day dialog.
+   It only collects the choice: SchedulingService.CancelAsync decides who may cancel. *@
+<fieldset class="text-start" disabled="@Busy">
+    <legend class="visually-hidden">Cancel this observation</legend>
+
+    <div class="form-check">
+        <input class="form-check-input" type="radio" name="@group" id="@($"{group}-released")"
+               checked="@(kind == CancelKind.Released)" @onchange="@(() => kind = CancelKind.Released)" />
+        <label class="form-check-label" for="@($"{group}-released")">
+            @(Mine ? "I can't make it" : "The observer can't make it") (release it for another PA)
+        </label>
+    </div>
+    <div class="form-check mb-2">
+        <input class="form-check-input" type="radio" name="@group" id="@($"{group}-appointment")"
+               checked="@(kind == CancelKind.AppointmentCancelled)" @onchange="@(() => kind = CancelKind.AppointmentCancelled)" />
+        <label class="form-check-label" for="@($"{group}-appointment")">
+            The appointment was cancelled (student or tutor)
+        </label>
+    </div>
+
+    <div class="d-flex gap-2 align-items-start flex-wrap">
+        <input class="form-control form-control-sm" style="max-width:20rem" @bind="reason"
+               placeholder="@(kind == CancelKind.Released ? "Reason (required)" : "Note (optional)")"
+               aria-label="@(kind == CancelKind.Released ? "Reason for releasing it (required)" : "Note about the cancellation (optional)")" />
+        <button type="button" class="btn btn-sm btn-danger" @onclick="ConfirmAsync">Cancel it</button>
+        <button type="button" class="btn btn-sm btn-link" @onclick="OnDismiss">Never mind</button>
+    </div>
+</fieldset>
+
+@code {
+    // Radio buttons group by name, and a page may show more than one of these over its lifetime.
+    private readonly string group = $"cancel-{Guid.NewGuid():N}";
+    private CancelKind kind = CancelKind.Released;
+    private string reason = "";
+
+    [Parameter] public bool Busy { get; set; }
+
+    // False when a GA or Dept Head is cancelling someone else's observation.
+    [Parameter] public bool Mine { get; set; } = true;
+
+    [Parameter] public EventCallback<(CancelKind Kind, string? Reason)> OnConfirm { get; set; }
+    [Parameter] public EventCallback OnDismiss { get; set; }
+
+    private Task ConfirmAsync() => OnConfirm.InvokeAsync((kind, reason));
+}

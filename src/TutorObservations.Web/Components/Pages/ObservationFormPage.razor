@@ -21,7 +21,7 @@
     .rubric th { background:#f1f3f5; text-align:center; }
     .rubric td.cat { background:#f8f9fa; font-weight:600; width:150px; }
     .rubric td.opt { cursor:pointer; }
-    .rubric td.opt:hover { background:#eef5ff; }
+    .rubric td.opt:hover { background: var(--ksu-blue-tint); }
     .rubric td.opt.sel { background:#fff2a8; outline:2px solid #f5a623; outline-offset:-2px; }
     .codes { display:block; font-weight:400; color:#6c757d; font-size:.75rem; }
     .yn { display:flex; gap:6px; }
@@ -34,11 +34,11 @@
 
 @if (tutor is null)
 {
-    <p>Tutor not found. <a href="/observation">Back to the list</a></p>
+    <p>Tutor not found. <a href="/statistics">Back to Statistics</a></p>
 }
 else
 {
-    <a href="/observation">&larr; Back to Observation Tracking</a>
+    <a href="/statistics?lookup=1#lookup">&larr; Back to Statistics</a>
     <h1 class="mt-2">Tutor Observation Form</h1>
     <p class="text-muted">
                 Title: <strong>@(tutor.FirstName) @(tutor.LastName)_@(observedAt?.ToString("M-d-yyyy")) - Observation</strong>

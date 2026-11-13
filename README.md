@@ -58,7 +58,17 @@ Only one person should add a migration at a time. If two branches both add one, 
   (the ASC form and rubric, one form per observation), `Locations`, `Semesters`. See `Data/`.
 - The observation rules (2 per semester, PAs excluded, Observation 2 due 2 weeks after Observation 1, the New / Returning
   filters) live in `Data/Tracking/ObservationRules.cs`. Pages use `TrackingService` instead of the DbContext, so the
-  grid, Find An Observation and the form page all apply the same rules.
+  tutor grid, the Statistics page and the form page all apply the same rules.
+- **Statistics** (`/statistics`) shows the current semester: tutors by progress, observations by status, pace per
+  week, and (for GA / Dept Head) figures per observer. Every number comes from `Data/Statistics/SemesterStatistics.cs`.
+  "Requirement met" counts tutors with both Observation 1 and 2 completed this semester; PAs are left out of every
+  percentage, and a third observation does not count towards the required total. The tutor grid is not a page of its
+  own: **Look up an observation** opens it on Statistics, and nothing is listed until the user searches or picks a group.
+- A claimed observation can be cancelled in two ways. **Released** (the observer cannot make it) needs a reason and
+  leaves the appointment `Scheduled`; **Appointment cancelled** (student or tutor) also sets the appointment to
+  `Canceled`, so nobody can claim it. An appointment is **up for grabs** when it is still `Scheduled`, in the future,
+  has no live observation and has at least one cancelled one; this is derived (`SchedulingRules.IsUpForGrabs`), not
+  stored. Re-importing a Navigate CSV that still lists a cancelled appointment sets it back to `Scheduled`.
 - Observ 1 / Observ 2 on the grid are the completed dates of the tutor's observations numbered 1 and 2 this semester.
   Typing a date completes (or adds) that observation; submitting a form does the same.
 - An observation gets its number when it is completed (the tutor's highest + 1) and keeps it. Claimed appointments

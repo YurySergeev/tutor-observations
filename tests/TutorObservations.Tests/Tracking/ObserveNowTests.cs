@@ -157,7 +157,7 @@ public sealed class ObserveNowTests : IDisposable
         await scheduling.ClaimAsync(thursday, 5, Now);
         await ObserveNowAsync(FormStatus.Submitted, Now);
 
-        Assert.True((await scheduling.CancelAsync(ClaimId(thursday), "Observed early", Now)).Success);
+        Assert.True((await scheduling.CancelAsync(ClaimId(thursday), CancelKind.Released, "Observed early", actorObserverId: 5, actorIsAdmin: false, Now)).Success);
 
         await using var db = Db();
         var numbers = await db.Observations.Where(o => o.ObservationNumber != null).Select(o => o.ObservationNumber!.Value).OrderBy(n => n).ToListAsync();

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using TutorObservations.Web.Data.Scheduling;
 
 namespace TutorObservations.Web.Data.Tracking;
 
@@ -19,10 +20,18 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             throw new ArgumentException("The calendar range must end after it starts.", nameof(endExclusive));
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var now = clock.GetLocalNow().DateTime;
         var entries = await db.Observations.AsNoTracking()
             .Select(o => new
             {
                 o.ObservationId, o.TutorId, o.Tutor.FirstName, o.Tutor.LastName,
+                o.ProgramAssistantId, o.Notes,
+                // The appointment behind the observation, to tell a released claim from a cancelled
+                // appointment and to see whether a released one is still free.
+                SessionStatus = o.TutoringSession != null ? o.TutoringSession.Status : null,
+                SessionStartsAt = o.TutoringSession != null ? (DateTime?)o.TutoringSession.StartsAt : null,
+                SessionHasLiveObservation = o.TutoringSessionId != null && db.Observations.Any(live =>
+                    live.TutoringSessionId == o.TutoringSessionId && live.Status == ObservationStatus.Scheduled),
                 TutorStatus = o.Tutor.Status,
                 // Progress matches the roster's numbered, dated completions for this semester,
                 // including completions outside the visible calendar month.
@@ -69,6 +78,16 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             {
                 TutorStatus = o.TutorStatus,
                 CompletedObservationCount = o.CompletedObservationCount,
+                ProgramAssistantId = o.ProgramAssistantId,
+                Notes = o.Notes,
+                HasAppointment = o.SessionStatus is not null,
+                AppointmentCancelled = o.Status == ObservationStatus.Canceled
+                                       && o.SessionStatus == SessionStatus.Canceled,
+                // Same definition as Find a Session. This entry is itself the cancelled observation.
+                UpForGrabs = o.Status == ObservationStatus.Canceled
+                             && o.SessionStatus is not null && o.SessionStartsAt is { } startsAt
+                             && SchedulingRules.IsUpForGrabs(o.SessionStatus, startsAt,
+                                 o.SessionHasLiveObservation, sessionHasCancelledObservation: true, now),
             };
         }).OrderBy(o => o.Date).ThenBy(o => o.TutorName).ToList();
     }

@@ -52,18 +52,15 @@
     <div class="calendar-legend" aria-label="Calendar legend">
         @if (IsAvailableView)
         {
-            <RadzenBadge Text="Free to claim" BadgeStyle="BadgeStyle.Info" />
+            <RadzenBadge Text="Free to claim" BadgeStyle="BadgeStyle.Base" />
+            <RadzenBadge Text="Up for grabs" BadgeStyle="BadgeStyle.Primary" />
             <span class="text-secondary">
-                Only appointments you can actually claim are shown. Find a Session lists the rest with the reason.
+                Up for grabs means another observer released it. Only appointments you can actually claim are shown. Find a Session lists the rest with the reason.
             </span>
         }
         else
         {
-            <RadzenBadge Text="Scheduled" BadgeStyle="BadgeStyle.Info" />
-            <RadzenBadge Text="Completed" BadgeStyle="BadgeStyle.Success" />
-            <RadzenBadge Text="Canceled" BadgeStyle="BadgeStyle.Danger" />
-            <RadzenBadge Text="No-show" BadgeStyle="BadgeStyle.Warning" />
-            <span class="text-secondary">Past dates and entries are shaded gray.</span>
+            <span class="text-secondary">Past dates and entries are shaded gray; cancelled entries are struck through.</span>
         }
     </div>
     <div class="calendar-legend progress-legend" aria-label="Tutor progress legend">
@@ -166,7 +163,7 @@
             <div>
                 <div class="agenda-heading">
                     <h2 id="day-details-heading" class="h5 mb-0">@selectedDate.ToString("dddd, MMMM d, yyyy")</h2>
-                    @if (selectedDate < Today) { <RadzenBadge Text="Past date" BadgeStyle="BadgeStyle.Secondary" /> }
+                    @if (selectedDate < Today) { <RadzenBadge Text="Past date" BadgeStyle="BadgeStyle.Base" /> }
                 </div>
                 <p id="day-observation-count" class="text-secondary small mb-0">
                     @EntriesFor(selectedDate).Count
@@ -204,7 +201,18 @@
                             {
                                 <div class="agenda-title">
                                     <h3 class="h6 mb-0" title="@item.Appearance?.Label">@item.TutorName</h3>
-                                    <RadzenBadge Text="Free to claim" BadgeStyle="BadgeStyle.Info" />
+                                    @if (session.UpForGrabs)
+                                    {
+                                        <RadzenBadge Text="Up for grabs" BadgeStyle="BadgeStyle.Primary" />
+                                        @if (session.ReleasedByInitials is { } initials)
+                                        {
+                                            <span class="text-secondary">Released by @initials</span>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <RadzenBadge Text="Free to claim" BadgeStyle="BadgeStyle.Base" />
+                                    }
                                 </div>
                                 <dl>
                                     <div><dt>Time</dt><dd>@session.StartsAt.ToString("h:mm tt") &ndash; @session.EndsAt.ToString("h:mm tt")</dd></div>
@@ -232,7 +240,7 @@
                             {
                                 <div class="agenda-title">
                                     <h3 class="h6 mb-0" title="@item.Appearance?.Label">@entry.TutorName</h3>
-                                    <RadzenBadge Text="@entry.StatusLabel" BadgeStyle="@StatusBadgeStyle(entry.Status)" />
+                                    <RadzenBadge Text="@entry.StatusLabel" BadgeStyle="@(entry.UpForGrabs ? BadgeStyle.Primary : StatusBadgeStyle(entry.Status))" />
                                     @if (entry.ObservationNumber is { } number) { <span class="text-secondary">Observation @number</span> }
                                 </div>
                                 <dl>
@@ -244,9 +252,40 @@
                                     <div><dt>Location</dt><dd>@entry.Location</dd></div>
                                     <div><dt>Semester</dt><dd>@entry.Semester</dd></div>
                                 </dl>
+                                @if (entry.Status == ObservationStatus.Canceled && !string.IsNullOrWhiteSpace(entry.Notes))
+                                {
+                                    <p class="text-secondary mb-0 small">Reason: @entry.Notes</p>
+                                }
+                                @if (entry.UpForGrabs)
+                                {
+                                    <p class="mb-0 small">
+                                        Nobody has picked this up yet.
+                                        <button type="button" class="btn btn-link btn-sm p-0 align-baseline"
+                                                @onclick="@(() => ShowAvailableAsync(entry.Date.Date))">Claim it</button>
+                                    </p>
+                                }
                                 @if (entry.Status == ObservationStatus.Scheduled && entry.Date.Date < Today)
                                 {
                                     <p class="text-secondary mb-0 small">This date has passed; a completion outcome has not been recorded.</p>
+                                }
+                                @if (CanCancel(entry))
+                                {
+                                    @if (cancellingObservationId == entry.ObservationId)
+                                    {
+                                        <div class="mt-3">
+                                            <CancelObservationForm Busy="@claiming" Mine="@(entry.ProgramAssistantId == observerId)"
+                                                                   OnDismiss="@(() => cancellingObservationId = null)"
+                                                                   OnConfirm="@(choice => CancelAsync(entry, choice.Kind, choice.Reason))" />
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <div class="mt-3">
+                                            <RadzenButton Text="Cancel observation" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Outlined"
+                                                          Size="ButtonSize.Small" Disabled="@claiming"
+                                                          Click="@(() => StartCancelling(entry))" />
+                                        </div>
+                                    }
                                 }
                             }
                         </article>
@@ -296,6 +335,8 @@
     private bool openDayDialog;
 
     private int observerId;
+    private bool isAdmin;
+    private int? cancellingObservationId;
     private int? confirmingSessionId;
     private bool claiming;
     private bool claimFailed;
@@ -324,6 +365,8 @@
         }
 
         observerId = id;
+        // Decides which entries show "Cancel observation"; SchedulingService checks it again.
+        isAdmin = auth.User.IsInRole(Roles.GraduateAssistant) || auth.User.IsInRole(Roles.DepartmentHead);
         await LoadEvents();
     }
 
@@ -361,6 +404,7 @@
         error = null;
         selectedKey = null;
         confirmingSessionId = null;
+        cancellingObservationId = null;
         try
         {
             var endTicks = GridStartTicks + WeekCount * 7L * TimeSpan.TicksPerDay;
@@ -402,7 +446,7 @@
 
         var items = IsAvailableView
             ? openSessions.Select(ToItem)
-            : entries.Where(e => statusFilter == "All observations" || e.StatusLabel == statusFilter).Select(ToItem);
+            : entries.Where(e => statusFilter == "All observations" || StatusName(e.Status) == statusFilter).Select(ToItem);
 
         days = items
             .GroupBy(i => i.Date.Date)
@@ -415,7 +459,7 @@
         Date: entry.Date,
         Caption: string.IsNullOrEmpty(entry.TimeLabel) ? entry.StatusLabel : $"{entry.TimeLabel} · {entry.StatusLabel}",
         CssClass: $"calendar-event {StatusClass(entry.Status)} {(entry.Date.Date < Today ? "past-event" : "")}",
-        Appearance: entry.NameAppearance,
+        Appearance: TutorProgressAppearance.ForSchedule(entry.TutorStatus, entry.CompletedObservationCount),
         Observation: entry,
         Session: null);
 
@@ -423,9 +467,9 @@
         Key: $"sess:{session.SessionId}",
         TutorName: session.TutorName,
         Date: session.StartsAt,
-        Caption: $"{session.StartsAt:h:mm tt} · free",
-        CssClass: "calendar-event status-scheduled",
-        Appearance: null,
+        Caption: $"{session.StartsAt:h:mm tt} · {(session.UpForGrabs ? "up for grabs" : "free")}",
+        CssClass: "calendar-event",
+        Appearance: TutorProgressAppearance.ForSchedule(session.TutorStatus, session.CompletedCount),
         Observation: null,
         Session: session);
 
@@ -436,8 +480,57 @@
         selectedDate = day;
         selectedKey = key;
         confirmingSessionId = null;
+        cancellingObservationId = null;
         claimMessage = null;
         openDayDialog = true;
+    }
+
+    // A scheduled observation that is mine, or anyone's for a GA or Dept Head.
+    private bool CanCancel(ObservationCalendarEntry entry) =>
+        entry.Status == ObservationStatus.Scheduled && (isAdmin || entry.ProgramAssistantId == observerId);
+
+    private void StartCancelling(ObservationCalendarEntry entry)
+    {
+        claimMessage = null;
+        cancellingObservationId = entry.ObservationId;
+    }
+
+    private async Task CancelAsync(ObservationCalendarEntry entry, CancelKind kind, string? reason)
+    {
+        claiming = true;
+        claimMessage = null;
+        SchedulingResult result;
+        try
+        {
+            result = await Scheduling.CancelAsync(
+                entry.ObservationId, kind, reason, observerId, isAdmin, Clock.GetLocalNow().DateTime);
+        }
+        finally
+        {
+            claiming = false;
+        }
+
+        claimFailed = !result.Success;
+        if (!result.Success)
+        {
+            // Leave the form open, so a missing reason can be typed without starting over.
+            claimMessage = result.Error;
+            return;
+        }
+
+        claimMessage = kind == CancelKind.AppointmentCancelled ? $"Marked {entry.TutorName} as cancelled."
+            : entry.HasAppointment ? $"Released {entry.TutorName}. It is up for grabs for another observer."
+            : $"Cancelled {entry.TutorName}.";
+        await LoadEvents();
+    }
+
+    // "Claim it" on a released entry: the same day in the available view, where claiming lives.
+    private async Task ShowAvailableAsync(DateTime day)
+    {
+        view = ViewAvailable;
+        claimMessage = null;
+        await LoadEvents();
+        selectedDate = day;
     }
 
     private async Task ClaimAsync(SessionRow session, bool confirmed)
@@ -506,6 +599,10 @@
         ? $"{day:D}, {count} appointment{(count == 1 ? "" : "s")} free to claim. Show day details."
         : $"{day:D}, {count} observation{(count == 1 ? "" : "s")}. Show day details.";
 
+    // The names in statusOptions.
+    private static string StatusName(ObservationStatus status) =>
+        status == ObservationStatus.NoShow ? "No-show" : status.ToString();
+
     private static string StatusClass(ObservationStatus status) => status switch
     {
         ObservationStatus.Completed => "completed",
@@ -518,6 +615,6 @@
         ObservationStatus.Completed => BadgeStyle.Success,
         ObservationStatus.Canceled => BadgeStyle.Danger,
         ObservationStatus.NoShow => BadgeStyle.Warning,
-        _ => BadgeStyle.Info,
+        _ => BadgeStyle.Base,
     };
 }
