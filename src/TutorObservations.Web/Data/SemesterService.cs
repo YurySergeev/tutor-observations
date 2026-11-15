@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using TutorObservations.Web.Data.Audit;
 
 namespace TutorObservations.Web.Data;
 
@@ -19,7 +20,7 @@ public sealed record SemesterRow(
 
 // The one place that decides which semester is current, and the only thing that writes semesters
 // from the web app. (The workbook import still creates its own semester.)
-public sealed class SemesterService(IDbContextFactory<ApplicationDbContext> factory, TimeProvider clock)
+public sealed class SemesterService(IDbContextFactory<ApplicationDbContext> factory, TimeProvider clock, AuditLog audit)
 {
     private DateTime Today => clock.GetLocalNow().Date;
 
@@ -80,12 +81,21 @@ public sealed class SemesterService(IDbContextFactory<ApplicationDbContext> fact
         var error = await ValidateAsync(db, null, name, start, end, ct);
         if (error is not null)
         {
-            return SemesterResult.Fail(error);
+            return await RefuseAsync(AuditActions.SemesterCreate, name, error, null);
         }
 
         var semester = New(name, start, end);
         db.Semesters.Add(semester);
-        return await SaveAsync(db, semester, ct);
+        var entry = await audit.AddAsync(db, new AuditRecord(AuditActions.SemesterCreate,
+            $"Created {semester.Name} ({Dates(semester.StartDate, semester.EndDate)})", EntityType: nameof(Semester)));
+
+        var result = await SaveAsync(db, semester, ct);
+        if (!result.Success)
+        {
+            return await RefuseAsync(AuditActions.SemesterCreate, name, result.Error!, null);
+        }
+        await AuditLog.SetEntityIdAsync(db, entry, semester.SemesterId, ct);
+        return result;
     }
 
     // Changing the dates does not move any observation: each keeps the semester it was recorded in.
@@ -95,19 +105,29 @@ public sealed class SemesterService(IDbContextFactory<ApplicationDbContext> fact
         var semester = await db.Semesters.FirstOrDefaultAsync(s => s.SemesterId == semesterId, ct);
         if (semester is null)
         {
-            return SemesterResult.Fail("That semester no longer exists.");
+            return await RefuseAsync(AuditActions.SemesterEdit, name, "That semester no longer exists.", semesterId);
         }
 
         var error = await ValidateAsync(db, semesterId, name, start, end, ct);
         if (error is not null)
         {
-            return SemesterResult.Fail(error);
+            return await RefuseAsync(AuditActions.SemesterEdit, semester.Name, error, semesterId);
         }
 
+        var before = new { semester.Name, Start = Day(semester.StartDate), End = Day(semester.EndDate) };
         semester.Name = name.Trim();
         semester.StartDate = start.Date;
         semester.EndDate = end.Date;
-        return await SaveAsync(db, semester, ct);
+        var changes = AuditDetails.Changes(
+            ("Name", before.Name, semester.Name),
+            ("Start", before.Start, Day(semester.StartDate)),
+            ("End", before.End, Day(semester.EndDate)));
+        await audit.AddAsync(db, new AuditRecord(AuditActions.SemesterEdit,
+            changes is null ? $"Saved {semester.Name} with no changes" : $"Edited {before.Name}: {string.Join(", ", changes.Keys)}",
+            EntityType: nameof(Semester), EntityId: semesterId.ToString(), Details: changes));
+
+        var result = await SaveAsync(db, semester, ct);
+        return result.Success ? result : await RefuseAsync(AuditActions.SemesterEdit, before.Name, result.Error!, semesterId);
     }
 
     // Creates the semester and turns every New tutor into a Returning one, together or not at all.
@@ -119,7 +139,7 @@ public sealed class SemesterService(IDbContextFactory<ApplicationDbContext> fact
         var error = await ValidateAsync(db, null, name, start, end, ct);
         if (error is not null)
         {
-            return SemesterResult.Fail(error);
+            return await RefuseAsync(AuditActions.SemesterStartNew, name, error, null);
         }
 
         // SQL Server's retrying execution strategy refuses a transaction the app opens itself
@@ -138,7 +158,12 @@ public sealed class SemesterService(IDbContextFactory<ApplicationDbContext> fact
 
                 var semester = New(name, start, end);
                 db.Semesters.Add(semester);
+                var entry = await audit.AddAsync(db, new AuditRecord(AuditActions.SemesterStartNew,
+                    $"Started {semester.Name} ({Dates(semester.StartDate, semester.EndDate)}); "
+                    + $"{madeReturning} new {(madeReturning == 1 ? "tutor is" : "tutors are")} now returning",
+                    EntityType: nameof(Semester), Details: new { TutorsMadeReturning = madeReturning }));
                 await db.SaveChangesAsync(ct);
+                await AuditLog.SetEntityIdAsync(db, entry, semester.SemesterId, ct);
 
                 await transaction.CommitAsync(ct);
                 return new SemesterResult(true, null, semester.SemesterId, madeReturning);
@@ -146,9 +171,22 @@ public sealed class SemesterService(IDbContextFactory<ApplicationDbContext> fact
         }
         catch (DbUpdateException)
         {
-            return SemesterResult.Fail("Another semester with that name was just added. Choose a different name.");
+            return await RefuseAsync(AuditActions.SemesterStartNew, name,
+                "Another semester with that name was just added. Choose a different name.", null);
         }
     }
+
+    private async Task<SemesterResult> RefuseAsync(string action, string? name, string reason, int? semesterId)
+    {
+        var what = string.IsNullOrWhiteSpace(name) ? "Semester" : name.Trim();
+        await audit.RecordAsync(new AuditRecord(action, $"{what}: {reason}", AuditOutcome.Refused,
+            nameof(Semester), semesterId?.ToString()));
+        return SemesterResult.Fail(reason);
+    }
+
+    private static string Day(DateTime date) => date.ToString("M/d/yyyy");
+
+    private static string Dates(DateTime start, DateTime end) => $"{Day(start)} to {Day(end)}";
 
     private static Semester New(string name, DateTime start, DateTime end) => new()
     {

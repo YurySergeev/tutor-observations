@@ -1,7 +1,9 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
+using TutorObservations.Tests.Audit;
 using TutorObservations.Web.Data;
+using TutorObservations.Web.Data.Audit;
 using TutorObservations.Web.Data.Reports;
 using TutorObservations.Web.Data.Tracking;
 
@@ -19,8 +21,8 @@ public class ReportServiceTests : IDisposable
         connection.Open();
         factory = new TestDbFactory(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
         var clock = new FakeTimeProvider(new DateTimeOffset(Today, TimeSpan.Zero));
-        var semesters = new SemesterService(factory, clock);
-        reports = new ReportService(factory, new TrackingService(factory, clock, semesters), semesters);
+        var semesters = new SemesterService(factory, clock, TestAudit.Log(factory, clock));
+        reports = new ReportService(factory, new TrackingService(factory, clock, semesters, TestAudit.Log(factory, clock)), semesters, TestAudit.Log(factory, clock, TestAudit.Ga));
 
         using var db = factory.CreateDbContext();
         db.Database.EnsureCreated();
@@ -56,6 +58,22 @@ public class ReportServiceTests : IDisposable
     {
         connection.Dispose();
         GC.SuppressFinalize(this);
+    }
+
+    [Fact]
+    public async Task Each_download_is_recorded_with_the_report_semester_and_row_count()
+    {
+        await reports.TutorProgressAsync();
+        await reports.ObservationDetailAsync();
+
+        var entries = TestAudit.Entries(factory);
+        Assert.Equal(
+        [
+            "Downloaded the tutor progress report for Fall 2026 (1 row)",
+            "Downloaded the observation detail report for Fall 2026 (1 row)",
+        ], entries.Select(e => e.Summary));
+        Assert.All(entries, e => Assert.Equal((AuditActions.ReportDownload, "ga@example.com"), (e.Action, e.UserName)));
+        Assert.Equal(("Report", "tutor progress"), (entries[0].EntityType, entries[0].EntityId));
     }
 
     [Fact]

@@ -1,155 +1,276 @@
 # Tutoring Observation Platform
 
-Blazor Server (.NET 10) app for the Kent State Academic Success Center. Pages talk to the database
-directly through EF Core; there is no separate API. Only accounts created by a Graduate Assistant
-or the Department Head can sign in.
+A web app for the Kent State Academic Success Center (ASC). It replaces the "Observation Tracking &
+Scheduling" Excel workbook: Program Assistants (PAs) observe tutors, and every tutor needs **two
+completed observations per semester, at least 14 days apart**.
+
+Blazor Server on .NET 10, EF Core with SQL Server, ASP.NET Core Identity. Pages talk to the database
+through services; there is no separate API. Only accounts created by a Graduate Assistant (GA) or the
+Department Head can sign in.
+
+## What is in it
+
+| Page | Who | What it is for |
+|---|---|---|
+| Statistics | everyone | Semester progress: tutors with none / one / both observations, observations by status, pace per week. **Look up an observation** opens the tutor grid (add, edit, delete tutors; open a tutor's form). |
+| Calendar | everyone | Month view of observations and of appointments free to claim. Claim or cancel from the day dialog. |
+| Observe Now | PA and above | Record an observation of any tutor right now, without an appointment. |
+| Find a Session | PA and above | Imported appointments for the week, in priority order (new tutors with none first). Claim one to observe it. |
+| My Schedule | PA and above | Your claimed observations (complete, no-show, cancel) and your weekly availability. |
+| Import Appointments | GA, Dept Head | Upload the Navigate CSV; preview, then apply. |
+| Reports | GA, Dept Head | Two CSV downloads: tutor progress and observation detail. |
+| Semesters | GA, Dept Head | Add or edit semesters; start a new one. |
+| Users | GA, Dept Head | Add accounts, lock or unlock them, make one-time password links. |
+| Activity | GA, Dept Head | The audit log: who did what and when. |
+
+## How it is put together
+
+```
+src/TutorObservations.Web/
+  Components/Pages/      the pages above; Components/Account/ is the Identity sign-in UI
+  Data/                  entities, ApplicationDbContext, Migrations/
+  Data/Tracking/         tutor grid, observation forms, ObservationRules (the 2-per-semester rules)
+  Data/Scheduling/       claiming and cancelling, SchedulingRules, SessionPriority, availability
+  Data/Statistics/       every number on the Statistics page
+  Data/Audit/            the audit log
+  Data/Import/           the workbook importer (command line)
+  Data/Reports/          CSV downloads
+tests/TutorObservations.Tests/     xUnit; SQLite in memory, no SQL Server needed
+tools/TutorObservations.DemoData/  generates a fake workbook and a fake Navigate CSV
+```
+
+The things worth knowing before changing anything:
+
+- **Rules live in pure static classes** (`ObservationRules`, `SchedulingRules`, `SessionPriority`,
+  `SemesterStatistics`). Pages call services, never the DbContext, so every page applies the same rules.
+- **A claim is an `Observation`** with status `Scheduled` and a `TutoringSessionId`. There is no claim
+  table. Two unique indexes on live claims stop double booking even when two people click at once.
+- **An observation gets its number when it is completed** (the tutor's highest + 1). Everything is
+  counted per semester; the current semester is the one containing today.
+- **Two kinds of cancel.** *Released* (the observer cannot make it) needs a reason and leaves the
+  appointment open, so it shows as **up for grabs**. *Appointment cancelled* (student or tutor) closes
+  the appointment too. "Up for grabs" is derived, not stored.
+- **Navigate stays the source of truth for appointments.** The CSV import adds and updates, never
+  cancels, and never reads the student columns.
+- **Audit log.** Every data change, sign-in, failed sign-in, download and refused attempt is written to
+  `AuditEntries` with who, when and what changed, in the same save as the change. Passwords, password
+  links and the written feedback on forms are never recorded. Entries cannot be edited or deleted.
+- **Roles are checked where the work is done**, not only by hiding a button. Roles: `PA`, `GA`,
+  `DeptHead`.
+- **Interactive pages use `IDbContextFactory`**, and all time comes from `TimeProvider`.
 
 ## Run it locally (Windows, macOS, Linux)
 
-Everyone uses the same SQL Server 2022 database in Docker, so the setup is identical on every OS.
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and
+[Docker Desktop](https://www.docker.com/products/docker-desktop/). On an Apple Silicon Mac, turn on
+**Use Rosetta for x86_64/amd64 emulation** in Docker Desktop (SQL Server only ships an Intel image).
 
-1. Install the [.NET 10 SDK](https://dotnet.microsoft.com/download) and [Docker Desktop](https://www.docker.com/products/docker-desktop/).
-   - **Apple Silicon Mac (M1 to M4):** in Docker Desktop, open Settings > General and turn on
-     **Use Rosetta for x86_64/amd64 emulation on Apple Silicon**. SQL Server only ships an Intel image.
-2. Start the database (from the repo root):
+1. Start the database (SQL Server 2022, reachable on `localhost:1433` only):
    ```bash
    docker compose up -d
    ```
-   It listens on `localhost:1433` only, so nobody else on campus Wi-Fi can reach it.
-3. Store your local settings as user-secrets (they live in your user profile, never in the repo).
-   Passwords need 10+ characters, with upper, lower, digit and symbol.
+2. Store your settings as user-secrets. They live in your user profile, never in the repo. Passwords
+   need 10+ characters with upper, lower, digit and symbol.
    ```bash
-   # The local database. Use the sa password from docker-compose.yml (or your MSSQL_SA_PASSWORD).
+   # The sa password is the one in docker-compose.yml (or your MSSQL_SA_PASSWORD).
    dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Server=127.0.0.1,1433;Database=TutorObservations;User Id=sa;Password=<sa password>;TrustServerCertificate=True;MultipleActiveResultSets=true" --project src/TutorObservations.Web
 
-   # Your local admin account.
+   # Your local admin account (admin@example.com).
    dotnet user-secrets set "Bootstrap:AdminPassword" "<your password>" --project src/TutorObservations.Web
 
-   # One shared password for the dev accounts (pa@, ga@ and depthead@example.com). Optional.
+   # Optional: one shared password for pa@, ga@ and depthead@example.com.
    dotnet user-secrets set "DevAccounts:Password" "<a password>" --project src/TutorObservations.Web
    ```
-4. Run the app:
+3. Run it, then open http://localhost:5128:
    ```bash
    dotnet run --project src/TutorObservations.Web
    ```
-   On first start it creates the database, the roles (PA, GA, DeptHead), the admin account
-   `admin@example.com` with the password from step 3, and one dev account per role if you set
-   `DevAccounts:Password`.
-5. Sign in, open **Users**, and add test users. Each new user gets a one-time link to set a password
-   (there is no email service, so copy the link from the page).
+   The first start creates the database, applies the migrations, and creates the roles and accounts.
 
-Stop the database with `docker compose down` (data is kept). `docker compose down -v` deletes it.
+Everyday commands:
+
+```bash
+dotnet watch --project src/TutorObservations.Web      # run with hot reload
+dotnet build                                           # build everything
+dotnet test                                            # run the tests
+dotnet user-secrets list --project src/TutorObservations.Web
+docker compose down                                    # stop the database, keep the data
+docker compose down -v                                 # stop it and delete the data
+```
+
+Add more users on the **Users** page. There is no email service: copy the one-time link from the page.
 
 ## Changing the database
 
-1. Edit or add classes in `src/TutorObservations.Web/Data/` and add a `DbSet` to `ApplicationDbContext`.
-2. Create a migration and commit it:
-   ```bash
-   dotnet tool restore
-   dotnet ef migrations add <Name> --project src/TutorObservations.Web
-   ```
-3. Run the app; pending migrations are applied at startup.
+```bash
+dotnet tool restore
+dotnet ef migrations add <Name> --project src/TutorObservations.Web
+```
 
-Only one person should add a migration at a time. If two branches both add one, re-create yours after merging.
+Commit the migration. It is applied at the next start. Only one person adds a migration at a time; if
+two branches both add one, re-create yours after merging.
 
-## Data model and rules
+## Loading data
 
-- Tables: `Tutors`, `ProgramAssistants`, `Observations` (one row per scheduled attempt), `ObservationForms` + `EvalScores`
-  (the ASC form and rubric, one form per observation), `Locations`, `Semesters`. See `Data/`.
-- The observation rules (2 per semester, PAs excluded, Observation 2 due 2 weeks after Observation 1, the New / Returning
-  filters) live in `Data/Tracking/ObservationRules.cs`. Pages use `TrackingService` instead of the DbContext, so the
-  tutor grid, the Statistics page and the form page all apply the same rules.
-- **Statistics** (`/statistics`) shows the current semester: tutors by progress, observations by status, pace per
-  week, and (for GA / Dept Head) figures per observer. Every number comes from `Data/Statistics/SemesterStatistics.cs`.
-  "Requirement met" counts tutors with both Observation 1 and 2 completed this semester; PAs are left out of every
-  percentage, and a third observation does not count towards the required total. The tutor grid is not a page of its
-  own: **Look up an observation** opens it on Statistics, and nothing is listed until the user searches or picks a group.
-- A claimed observation can be cancelled in two ways. **Released** (the observer cannot make it) needs a reason and
-  leaves the appointment `Scheduled`; **Appointment cancelled** (student or tutor) also sets the appointment to
-  `Canceled`, so nobody can claim it. An appointment is **up for grabs** when it is still `Scheduled`, in the future,
-  has no live observation and has at least one cancelled one; this is derived (`SchedulingRules.IsUpForGrabs`), not
-  stored. Re-importing a Navigate CSV that still lists a cancelled appointment sets it back to `Scheduled`.
-- Observ 1 / Observ 2 on the grid are the completed dates of the tutor's observations numbered 1 and 2 this semester.
-  Typing a date completes (or adds) that observation; submitting a form does the same.
-- An observation gets its number when it is completed (the tutor's highest + 1) and keeps it. Claimed appointments
-  and drafts have no number yet. **Observe now** logs an observation of any tutor at any time, including a third or
-  later one; two per semester stays the requirement.
-
-**The app tables' migrations were rebuilt as one migration (`AddObservationTracking`).** If your local database has older
-branch migrations applied (`AddTutorObservations`, `AddTutorObservationTables`, ...), reset it once:
-`docker compose down -v`, then `docker compose up -d`.
-
-## Importing the ASC Excel workbook
-
-`dotnet run ... -- import` loads the ASC "Observation Tracking & Scheduling" workbook into the database
-instead of starting the web server. Code: `src/TutorObservations.Web/Data/Import/`.
+**Demo data (fake).** Generates a workbook with 24 PAs and 90 tutors, and a matching Navigate CSV.
+Output goes to `demo-data/`, which is ignored by git. The same `--seed` and `--today` give the same data.
 
 ```bash
-# 1. Check the workbook and the database rules without saving anything
-dotnet run --project src/TutorObservations.Web -- import "C:/path/to/Observation Tracking & Scheduling F26.xlsx" \
-    --semester "Fall 2026" --start 2026-08-24 --end 2026-12-12 --dry-run
-
-# 2. Save it (add --replace to wipe and reload tutors, PAs, observations, forms, locations and semesters)
-dotnet run --project src/TutorObservations.Web -- import "C:/path/to/....xlsx" --semester "Fall 2026" --start 2026-08-24 --end 2026-12-12
+dotnet run --project tools/TutorObservations.DemoData -- --out demo-data/demo-workbook.xlsx --appointments-out demo-data/demo-appointments.csv --seed 2026
 ```
 
-Use the real semester start and end dates. Use a full path in quotes (the file name has spaces and an `&`).
+**The workbook.** `-- import` loads an ASC-format workbook instead of starting the web server. Use a
+full path in quotes.
 
-What it reads:
+```bash
+# Check everything and save nothing
+dotnet run --project src/TutorObservations.Web -- import "C:/path/to/workbook.xlsx" --semester "Fall 2026" --start 2026-08-24 --end 2026-12-12 --dry-run
 
-| Workbook | Database |
-|---|---|
-| **Tracking** tab: name, USER, Status, Staff Notes | `Tutors` (USER is the unique key) |
-| PA lists (First / Last / Initials) on Tracking and the scheduling tabs | `ProgramAssistants` (Initials is the unique key) |
-| Every visible tab with "Observing PA" and "Tutor Name" headers (one per month) | one `Observations` row per scheduling row, linked to the tutor, PA, `Locations` row and `Semesters` row |
-| Did Observ happen? Yes / No / blank | `Status` Completed / Canceled / Scheduled |
-| Observ 1 / Observ 2 on Tracking | checked against the scheduling rows (see below) |
+# Save it. Add --replace to delete ALL tutors, PAs, observations, forms, locations and semesters first.
+dotnet run --project src/TutorObservations.Web -- import "C:/path/to/workbook.xlsx" --semester "Fall 2026" --start 2026-08-24 --end 2026-12-12
+```
 
-- Columns are found by header text, so inserted or moved columns are fine. Formula columns (New Tutor?, Observ Count, Latest Observ) are ignored; the app recomputes them.
-- `TEMPLATE`, example and hidden tabs are skipped.
-- Tracking's Observ 1 / Observ 2 dates are treated as the official record. If a scheduling row on that day says No or has no outcome, it is imported as Completed. If the dates differ, the two are treated as one observation. If there is no scheduling row at all, a Completed observation is added. Every one of these cases is listed as a warning.
-- Completed observations are numbered 1, 2, 3, ... per tutor, in date order.
-- Errors (for example a tutor on a scheduling tab who is missing from Tracking) stop the import and nothing is saved. Warnings are printed for someone to check in the workbook.
-- The whole import runs in one transaction. It refuses to load into a database that already has tutor data unless you pass `--replace`.
+It reads the Tracking tab (tutors), the PA lists, and every monthly scheduling tab. Columns are found by
+header text. The whole import is one transaction, and it refuses to load into a database that already
+has data unless you pass `--replace`. Add `--verbose` to list every note.
 
-The workbook contains real student records. It stays out of the repo (`*.xlsx` is in `.gitignore`), and it should only be loaded into your local Docker database until the ASC approves hosting real data. The tests build their own fake workbook.
+**Appointments.** Sign in as a GA and upload the CSV on **Import Appointments**
+(`demo-data/demo-appointments.csv` for the demo).
 
-## Demo data
+The real workbook contains student records. It stays out of the repo (`*.xlsx` is ignored) and is only
+loaded into a local database until the ASC approves hosting real data. The hosted demo uses generated
+data only.
 
-`tools/TutorObservations.DemoData` writes a **fake** ASC workbook in the same layout: 24 PAs, 90 tutors
-(40 new) with generic names, and scheduling rows up to two weeks past `--today`. Every tracking-grid view
-has someone in it. `--appointments-out` also writes a matching fake Navigate export for the next three
-weeks: mostly claimable appointments, plus a few that Find a Session refuses (tutor already has both
-observations, or was observed under 14 days ago). Output goes to `demo-data/`, which is in `.gitignore`.
+## Hosting (Azure)
+
+The demo runs on **Azure Container Apps** (scales to zero) with an **Azure SQL free-offer** database.
+The container image is built by GitHub Actions and stored in GitHub Container Registry (GHCR).
+
+### How a build becomes an image
+
+`.github/workflows/build-and-deploy.yml`: pushes and pull requests to `main` build and test only. An
+image is published **only from the `release` branch**, tagged with the full commit SHA. So what can be
+deployed is exactly what was moved onto `release`.
+
+### First-time setup
+
+Run in one PowerShell window, one block at a time. Passwords: letters, digits and `- _ .` only
+(`az` on Windows breaks on other symbols). Nothing secret is written to disk.
 
 ```powershell
-# 1. Generate (same --seed and --today give the same data; --today defaults to the real date)
-dotnet run --project tools/TutorObservations.DemoData -- --out demo-data/demo-workbook.xlsx --appointments-out demo-data/demo-appointments.csv --seed 2026
+# 1. Azure CLI and subscription
+winget install -e --id Microsoft.AzureCLI          # then open a new window
+az login
+az account set --subscription "Azure for Students"
+az extension add --name containerapp --upgrade --only-show-errors
+az policy assignment list --query "[].{name:displayName, params:parameters}" -o json   # allowed regions
 
-# 2. Load it into a separate demo database, so your normal local data is untouched
-$env:ConnectionStrings__DefaultConnection = "Server=127.0.0.1,1433;Database=TutorObs_Demo;User Id=sa;Password=<your local sa password>;TrustServerCertificate=True;MultipleActiveResultSets=true"
-dotnet run --project src/TutorObservations.Web -- import "$PWD\demo-data\demo-workbook.xlsx" --semester "Fall 2026" --start 2026-08-24 --end 2026-12-12
+# 2. Names, providers, resource group
+$LOC = "canadacentral"                # a region the subscription allows
+$RG  = "rg-tutorobs-demo"
+$SQL = "sql-tutorobs-<suffix>"        # must be globally unique
+$DB  = "tutorobs"
+$CAE = "cae-tutorobs"
+$APP = "ca-tutorobs-web"
+$IMAGE = "ghcr.io/<github-owner>/tutor-observations:<full SHA of origin/release>"
+
+az provider register --namespace Microsoft.App --wait
+az provider register --namespace Microsoft.Sql --wait
+az provider register --namespace Microsoft.OperationalInsights --wait
+az group create -n $RG -l $LOC -o table
+# Portal: Cost Management > Budgets > a small monthly budget with email alerts.
+
+# 3. Azure SQL free-offer database (pauses instead of billing when the free allowance is used up)
+$SQLADMIN = "tutorobsadmin"
+$SQLPWD = Read-Host "SQL admin password"
+az sql server create -g $RG -n $SQL -l $LOC --admin-user $SQLADMIN --admin-password $SQLPWD -o table
+az sql db create -g $RG -s $SQL -n $DB --edition GeneralPurpose --family Gen5 --capacity 2 `
+  --compute-model Serverless --use-free-limit true --free-limit-exhaustion-behavior AutoPause -o table
+az sql db show -g $RG -s $SQL -n $DB --query "{free:useFreeLimit, onLimit:freeLimitExhaustionBehavior}" -o table   # True / AutoPause
+az sql server firewall-rule create -g $RG -s $SQL -n AllowAzureServices --start-ip-address 0.0.0.0 --end-ip-address 0.0.0.0 -o table
+$CONN = "Server=tcp:$SQL.database.windows.net,1433;Initial Catalog=$DB;User ID=$SQLADMIN;Password=$SQLPWD;Encrypt=True;TrustServerCertificate=False;Connection Timeout=60;"
+
+# 4. A token so Azure can pull the image
+# GitHub > Settings > Developer settings > Personal access tokens (classic): scope read:packages only.
+$GHUSER = "<github user>"
+$GHPAT  = Read-Host "GHCR token (read:packages)"
+
+# 5. Container Apps environment and the app
+az containerapp env create -n $CAE -g $RG -l $LOC --logs-destination none -o table
+$ADMINEMAIL = Read-Host "Email for the first GA account"
+$ADMINPWD   = Read-Host "First admin password"
+az containerapp create -n $APP -g $RG --environment $CAE --image $IMAGE `
+  --registry-server ghcr.io --registry-username $GHUSER --registry-password $GHPAT `
+  --ingress external --target-port 8080 --transport auto `
+  --min-replicas 0 --max-replicas 1 --cpu 0.5 --memory 1.0Gi `
+  --secrets "sql-conn=$CONN" "admin-pwd=$ADMINPWD" `
+  --env-vars "ASPNETCORE_ENVIRONMENT=Production" `
+             "ConnectionStrings__DefaultConnection=secretref:sql-conn" `
+             "Database__InitializeOnStartup=true" `
+             "Bootstrap__AdminEmail=$ADMINEMAIL" `
+             "Bootstrap__AdminName=<your name>" `
+             "Bootstrap__AdminPassword=secretref:admin-pwd" `
+             "Demo__ShowBanner=true" `
+             "Identity__PasswordLinkDays=3" `
+             "TZ=America/New_York" -o none
+
+# 6. The site address, and the first start
+az containerapp show -n $APP -g $RG --query properties.configuration.ingress.fqdn -o tsv
+az containerapp logs show -n $APP -g $RG --follow --tail 100
+# Expect: migrations applied, roles created, "Created bootstrap admin", "Now listening on: http://[::]:8080".
+
+# 7. Once you can sign in, remove the bootstrap password
+az containerapp update -n $APP -g $RG --remove-env-vars Bootstrap__AdminPassword -o none
+az containerapp secret remove -n $APP -g $RG --secret-names admin-pwd
 ```
 
-Run the app from the same PowerShell window (the variable only lasts for that window), sign in as a GA,
-and upload `demo-data\demo-appointments.csv` on **Import Appointments**. Then
-`Remove-Item Env:ConnectionStrings__DefaultConnection` when you are done.
+What the settings do: `Database__InitializeOnStartup=true` applies migrations at start-up, so a new
+migration needs no manual step. `min-replicas 0` means the app costs nothing when idle and the first
+request after a pause is slow. `max-replicas 1` because Blazor Server keeps each user's session in one
+process. `TZ` sets the app's local time. `/healthz` deliberately does not touch the database, so health
+probes do not keep the free database awake.
 
-The hosted demo is always loaded from generated data like this, never from the real workbook.
+### Loading the demo data into Azure
 
-## Rules for writing pages
+```powershell
+# Let your own IP in, for the import only
+$MYIP = (Invoke-RestMethod https://api.ipify.org)
+az sql server firewall-rule create -g $RG -s $SQL -n TempImport --start-ip-address $MYIP --end-ip-address $MYIP
 
-- Every page under `Components/Pages` requires a signed-in user (see `Components/Pages/_Imports.razor`).
-- Admin-only pages: `@attribute [Authorize(Roles = Roles.Admins)]`. Hiding a button is not security; check the role on the page or in the code that does the work.
-- Interactive pages (`@rendermode InteractiveServer`) must use the factory, not an injected DbContext:
-  ```razor
-  @inject IDbContextFactory<ApplicationDbContext> DbFactory
-  ...
-  await using var db = await DbFactory.CreateDbContextAsync();
-  ```
-- Use fake data (no real student or tutor records) until the ASC approves hosting real data.
-- Never commit passwords or connection strings for hosted databases. Locally use `dotnet user-secrets`; hosted values live in Azure.
+# Point the importer at Azure for this window. Startup init is off so no local dev accounts are created there.
+$env:ConnectionStrings__DefaultConnection = $CONN
+$env:Database__InitializeOnStartup = "false"
+dotnet run --project src/TutorObservations.Web -- import "$PWD\demo-data\demo-workbook.xlsx" --semester "Fall 2026" --start 2026-08-24 --end 2026-12-12 --dry-run
+dotnet run --project src/TutorObservations.Web -- import "$PWD\demo-data\demo-workbook.xlsx" --semester "Fall 2026" --start 2026-08-24 --end 2026-12-12
 
-## Hosting
+# Clean up straight away
+Remove-Item Env:ConnectionStrings__DefaultConnection, Env:Database__InitializeOnStartup
+az sql server firewall-rule delete -g $RG -s $SQL -n TempImport
+```
 
-See [docs/DEPLOY.md](docs/DEPLOY.md) for free hosting on Azure Container Apps with an Azure SQL free database.
+Then sign in on the live site as a GA and upload `demo-appointments.csv` on **Import Appointments**.
+
+### Shipping a new version
+
+```powershell
+# 1. Merge the work into main (pull request), then move release to it. Fast-forward only.
+git switch release; git pull; git merge --ff-only origin/main; git push
+
+# 2. Wait for the "publish-image" job of that run to go green on GitHub Actions, then:
+$SHA = git rev-parse origin/release
+az containerapp update -n $APP -g $RG --image ghcr.io/<github-owner>/tutor-observations:$SHA
+```
+
+Roll back with the same `az containerapp update` command and an older release SHA.
+`az containerapp revision list -n $APP -g $RG -o table` shows what ran when.
+
+The workflow also has a `deploy` job that does step 2 by itself. It only runs when the repository
+variables `AZURE_CONTAINERAPP_NAME` and `AZURE_RESOURCE_GROUP` and the secret `AZURE_CREDENTIALS` are set.
+
+### Rules for hosted data
+
+- Never commit passwords or connection strings. Locally they are user-secrets; hosted values are
+  Container App secrets.
+- Fake data only on the hosted demo until the ASC approves hosting real student records.
+- The GHCR token expires; when image pulls start failing, make a new one and update the app's registry
+  password.

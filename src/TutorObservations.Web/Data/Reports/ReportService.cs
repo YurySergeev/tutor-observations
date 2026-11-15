@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using TutorObservations.Web.Data.Audit;
 using TutorObservations.Web.Data.Tracking;
 
 namespace TutorObservations.Web.Data.Reports;
@@ -8,7 +9,9 @@ namespace TutorObservations.Web.Data.Reports;
 // Deliberately carries no written feedback from the observation form: DidWell, CouldImprove, Goal,
 // ActionStep and Summary are a tutor's performance criticism, and a spreadsheet of that on someone's
 // laptop is outside every control the app has. See docs/plans/csv-export-plan.md.
-public class ReportService(IDbContextFactory<ApplicationDbContext> factory, TrackingService tracking, SemesterService semesters)
+// Each report built here is a download (see ReportEndpoints), so it is recorded in the audit log:
+// student data leaving the app, who took it and when.
+public class ReportService(IDbContextFactory<ApplicationDbContext> factory, TrackingService tracking, SemesterService semesters, AuditLog audit)
 {
     private const string DateFormat = "M/d/yyyy";
 
@@ -40,6 +43,7 @@ public class ReportService(IDbContextFactory<ApplicationDbContext> factory, Trac
             ]);
         }
 
+        await RecordDownloadAsync("tutor progress", rows.Count - 1, ct);
         return rows;
     }
 
@@ -87,7 +91,17 @@ public class ReportService(IDbContextFactory<ApplicationDbContext> factory, Trac
             ]);
         }
 
+        await RecordDownloadAsync("observation detail", rows.Count - 1, ct);
         return rows;
+    }
+
+    private async Task RecordDownloadAsync(string report, int rowCount, CancellationToken ct)
+    {
+        var semester = await CurrentSemesterNameAsync(ct);
+        await audit.RecordAsync(new AuditRecord(AuditActions.ReportDownload,
+            $"Downloaded the {report} report for {semester} ({rowCount} {(rowCount == 1 ? "row" : "rows")})",
+            EntityType: "Report", EntityId: report,
+            Details: new { Report = report, Semester = semester, Rows = rowCount }), ct: ct);
     }
 
     // Used in the file name, so a download always says which term it covers.

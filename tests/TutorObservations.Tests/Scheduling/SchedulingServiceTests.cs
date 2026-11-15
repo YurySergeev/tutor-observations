@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
+using TutorObservations.Tests.Audit;
 using TutorObservations.Web.Data;
 using TutorObservations.Web.Data.Scheduling;
 
@@ -17,7 +18,9 @@ public class SchedulingServiceTests : IDisposable
     {
         connection.Open();
         factory = new TestDbFactory(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
-        service = new SchedulingService(factory, new SemesterService(factory, new FakeTimeProvider(new DateTimeOffset(Now, TimeSpan.Zero))));
+        var clock = new FakeTimeProvider(new DateTimeOffset(Now, TimeSpan.Zero));
+        var audit = TestAudit.Log(factory, clock);
+        service = new SchedulingService(factory, new SemesterService(factory, clock, audit), audit);
 
         using var db = factory.CreateDbContext();
         db.Database.EnsureCreated();
@@ -284,7 +287,7 @@ public class SchedulingServiceTests : IDisposable
     [Fact]
     public async Task The_board_flags_an_appointment_outside_saved_availability()
     {
-        var availability = new AvailabilityService(factory);
+        var availability = new AvailabilityService(factory, TestAudit.Log(factory, TimeProvider.System));
         // The appointment is on a Friday; only Monday is free.
         await availability.AddAsync(5, DayOfWeek.Monday, new TimeOnly(9, 0), new TimeOnly(17, 0));
 

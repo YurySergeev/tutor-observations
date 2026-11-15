@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using TutorObservations.Web.Data.Audit;
 using TutorObservations.Web.Data.Tracking;
 
 namespace TutorObservations.Web.Data.Scheduling;
@@ -55,7 +56,8 @@ public sealed record SessionRow(
 
 // The only thing that writes scheduling state. Every decision comes from SchedulingRules;
 // this adds the database reads the rules need and settles races with the filtered unique indexes.
-public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, SemesterService semesters)
+// Every claim, cancel, reassign and close is written to the audit log, refusals included.
+public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, SemesterService semesters, AuditLog audit)
 {
     public async Task<SchedulingResult> ClaimAsync(int sessionId, int programAssistantId, DateTime now)
     {
@@ -64,7 +66,8 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
         var session = await db.TutoringSessions.FirstOrDefaultAsync(s => s.Id == sessionId);
         if (session is null)
         {
-            return new SchedulingResult(false, "That appointment no longer exists.");
+            return await RefuseAsync(AuditActions.ObservationClaim, $"Appointment {sessionId}",
+                "That appointment no longer exists.", "TutoringSession", sessionId);
         }
 
         // Resolved from the session's own date rather than today, which matters for an appointment
@@ -75,8 +78,10 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
         var tutorRow = await BuildTutorRowAsync(db, session.TutorId, semesterId);
         if (tutorRow is null)
         {
-            return new SchedulingResult(false, "That tutor is not on the roster.");
+            return await RefuseAsync(AuditActions.ObservationClaim, Describe("Appointment", session.StartsAt),
+                "That tutor is not on the roster.", "TutoringSession", sessionId);
         }
+        var what = Describe(tutorRow.TutorName, session.StartsAt);
 
         var booked = await db.Observations
             .Where(o => o.ProgramAssistantId == programAssistantId
@@ -100,10 +105,10 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
 
         if (!decision.Allowed)
         {
-            return new SchedulingResult(false, decision.Reason);
+            return await RefuseAsync(AuditActions.ObservationClaim, what, decision.Reason!, "TutoringSession", sessionId);
         }
 
-        db.Observations.Add(new Observation
+        var observation = new Observation
         {
             TutorId = session.TutorId,
             ProgramAssistantId = programAssistantId,
@@ -111,7 +116,10 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
             SemesterId = semesterId,
             ScheduledDate = session.StartsAt,
             Status = ObservationStatus.Scheduled,
-        });
+        };
+        db.Observations.Add(observation);
+        var entry = await audit.AddAsync(db, new AuditRecord(AuditActions.ObservationClaim, $"Claimed {what}",
+            EntityType: nameof(Observation), Details: new { Appointment = session.Id, session.Course, session.Location }));
 
         try
         {
@@ -120,9 +128,10 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
         catch (DbUpdateException)
         {
             // A filtered unique index rejected it: someone claimed this appointment or tutor first.
-            return new SchedulingResult(false, "Someone just claimed this appointment.");
+            return await RefuseAsync(AuditActions.ObservationClaim, what, "Someone just claimed this appointment.", "TutoringSession", sessionId);
         }
 
+        await AuditLog.SetEntityIdAsync(db, entry, observation.ObservationId);
         return new SchedulingResult(true, null);
     }
 
@@ -346,12 +355,15 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
 
         var observation = await db.Observations
             .Include(o => o.TutoringSession)
+            .Include(o => o.Tutor)
             .FirstOrDefaultAsync(o => o.TutoringSessionId == sessionId && o.Status == ObservationStatus.Scheduled);
 
         if (observation?.TutoringSession is not { } session)
         {
-            return new SchedulingResult(false, "There is no scheduled observation on this appointment.");
+            return await RefuseAsync(AuditActions.ObservationReassign, $"Appointment {sessionId}",
+                "There is no scheduled observation on this appointment.", "TutoringSession", sessionId);
         }
+        var what = Describe(observation);
 
         var clash = await db.Observations.AnyAsync(o =>
             o.ProgramAssistantId == newProgramAssistantId
@@ -363,10 +375,21 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
 
         if (clash)
         {
-            return new SchedulingResult(false, "That observer already has an observation at this time.");
+            return await RefuseAsync(AuditActions.ObservationReassign, what,
+                "That observer already has an observation at this time.", nameof(Observation), observation.ObservationId);
         }
 
+        var initials = await db.ProgramAssistants
+            .Where(p => p.ProgramAssistantId == observation.ProgramAssistantId || p.ProgramAssistantId == newProgramAssistantId)
+            .ToDictionaryAsync(p => p.ProgramAssistantId, p => p.Initials);
+        var from = observation.ProgramAssistantId is int old ? initials.GetValueOrDefault(old) : null;
+        var to = initials.GetValueOrDefault(newProgramAssistantId);
+
         observation.ProgramAssistantId = newProgramAssistantId;
+        await audit.AddAsync(db, new AuditRecord(AuditActions.ObservationReassign,
+            $"Reassigned {what} from {from ?? "nobody"} to {to ?? "observer " + newProgramAssistantId}",
+            EntityType: nameof(Observation), EntityId: observation.ObservationId.ToString(),
+            Details: AuditDetails.Changes(("Observer", from, to))));
         await db.SaveChangesAsync();
 
         return new SchedulingResult(true, null);
@@ -426,21 +449,27 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
     {
         await using var db = await factory.CreateDbContextAsync();
 
+        var action = kind == CancelKind.Released ? AuditActions.ObservationRelease : AuditActions.ObservationAppointmentCancelled;
+
         var observation = await db.Observations
             .Include(o => o.TutoringSession)
+            .Include(o => o.Tutor)
+            .Include(o => o.ProgramAssistant)
             .FirstOrDefaultAsync(o => o.ObservationId == observationId && o.Status == ObservationStatus.Scheduled);
 
         if (observation is null)
         {
-            return new SchedulingResult(false, "That observation is no longer scheduled.");
+            return await RefuseAsync(action, $"Observation {observationId}",
+                "That observation is no longer scheduled.", nameof(Observation), observationId);
         }
+        var what = Describe(observation);
         if (!actorIsAdmin && observation.ProgramAssistantId != actorObserverId)
         {
-            return new SchedulingResult(false, "You can only cancel your own observations.");
+            return await RefuseAsync(action, what, "You can only cancel your own observations.", nameof(Observation), observationId);
         }
         if (kind == CancelKind.Released && string.IsNullOrWhiteSpace(reason))
         {
-            return new SchedulingResult(false, "Give a reason for cancelling.");
+            return await RefuseAsync(action, what, "Give a reason for cancelling.", nameof(Observation), observationId);
         }
 
         observation.Status = ObservationStatus.Canceled;
@@ -452,6 +481,17 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
         {
             session.Status = SessionStatus.Canceled;
         }
+
+        // A GA or Dept Head cancelling someone else's observation: say whose it was.
+        var observer = observation.ProgramAssistantId != actorObserverId ? observation.ProgramAssistant?.Initials : null;
+        var summary = kind == CancelKind.Released
+            ? $"Released {what}: {observation.Notes}"
+            : $"Marked {what} as cancelled by the student or tutor"
+              + (string.IsNullOrWhiteSpace(reason) ? "" : $": {observation.Notes}");
+        await audit.AddAsync(db, new AuditRecord(action,
+            observer is null ? summary : $"{summary} (observer {observer})",
+            EntityType: nameof(Observation), EntityId: observation.ObservationId.ToString(),
+            Details: new { Reason = observation.Notes, Observer = observer }));
 
         await db.SaveChangesAsync();
         return new SchedulingResult(true, null);
@@ -472,20 +512,25 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
     {
         await using var db = await factory.CreateDbContextAsync();
 
+        var action = target == ObservationStatus.Completed ? AuditActions.ObservationComplete : AuditActions.ObservationNoShow;
+
         var observation = await db.Observations
             .Include(o => o.TutoringSession)
+            .Include(o => o.Tutor)
             .FirstOrDefaultAsync(o => o.ObservationId == observationId && o.Status == ObservationStatus.Scheduled);
 
         if (observation is null)
         {
-            return new SchedulingResult(false, "That observation is no longer scheduled.");
+            return await RefuseAsync(action, $"Observation {observationId}",
+                "That observation is no longer scheduled.", nameof(Observation), observationId);
         }
+        var what = Describe(observation);
 
         // Workbook history has no appointment, so fall back to the date recorded on the observation.
         var startsAt = observation.TutoringSession?.StartsAt ?? observation.ScheduledDate;
         if (startsAt is { } start && now < start)
         {
-            return new SchedulingResult(false, "This appointment has not started yet.");
+            return await RefuseAsync(action, what, "This appointment has not started yet.", nameof(Observation), observationId);
         }
 
         observation.Status = target;
@@ -500,9 +545,31 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
             observation.ObservationNumber = null;
         }
 
+        await audit.AddAsync(db, new AuditRecord(action,
+            target == ObservationStatus.Completed
+                ? $"Marked {what} completed (Observation {observation.ObservationNumber})"
+                : $"Marked {what} as a no-show",
+            EntityType: nameof(Observation), EntityId: observation.ObservationId.ToString(),
+            Details: new { Number = observation.ObservationNumber }));
+
         await db.SaveChangesAsync();
         return new SchedulingResult(true, null);
     }
+
+    // Turned down by a rule: recorded with the reason the page shows, and nothing else changes.
+    private async Task<SchedulingResult> RefuseAsync(string action, string what, string reason, string entityType, int entityId)
+    {
+        await audit.RecordAsync(new AuditRecord(action, $"{what}: {reason}", AuditOutcome.Refused, entityType, entityId.ToString()));
+        return new SchedulingResult(false, reason);
+    }
+
+    // "Parker, Emily, Fri 13 Nov 11:30 AM": who and when, in the words the pages use.
+    private static string Describe(string name, DateTime? at) =>
+        at is { } when ? $"{name}, {when:ddd d MMM h:mm tt}" : name;
+
+    private static string Describe(Observation observation) =>
+        Describe(observation.Tutor?.TutorName ?? $"Tutor {observation.TutorId}",
+            observation.TutoringSession?.StartsAt ?? observation.ScheduledDate);
 
     // The rules work on the same TutorRow the tracking grid uses, so both count observations
     // the same way: completed only, numbered 1 and 2, in one semester.

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using TutorObservations.Web.Data.Audit;
 
 namespace TutorObservations.Web.Data;
 
@@ -23,7 +24,7 @@ public class ImportPreview
     public List<string> MissingFromExport { get; } = new();
 }
 
-public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory)
+public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory, AuditLog audit)
 {
     // Confirmed against the real export (example_appointments_export.csv, November 2026), whose
     // header row is:
@@ -171,6 +172,21 @@ public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory
         // Nothing is cancelled here on purpose. An export covering part of a day would otherwise
         // delete appointments it simply does not mention, along with the observations booked on
         // them. Appointments Navigate dropped are listed in the preview for a GA to cancel by hand.
+
+        var days = preview.Rows.Count == 0
+            ? "no appointments"
+            : $"{preview.Rows.Min(r => r.StartsAt):ddd d MMM} to {preview.Rows.Max(r => r.StartsAt):ddd d MMM yyyy}";
+        await audit.AddAsync(db, new AuditRecord(AuditActions.AppointmentsImport,
+            $"Imported appointments for {days}: {plan.Add.Count} added, {plan.Update.Count} updated",
+            EntityType: "Import",
+            Details: new
+            {
+                Added = plan.Add.Count,
+                Updated = plan.Update.Count,
+                Unchanged = plan.Unchanged,
+                NotInFile = plan.Missing.Count,
+                Rows = preview.Rows.Count,
+            }));
 
         await db.SaveChangesAsync();
         return (plan.Add.Count, plan.Update.Count);

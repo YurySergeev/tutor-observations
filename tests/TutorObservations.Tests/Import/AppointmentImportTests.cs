@@ -1,6 +1,8 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using TutorObservations.Tests.Audit;
 using TutorObservations.Web.Data;
+using TutorObservations.Web.Data.Audit;
 
 namespace TutorObservations.Tests.Import;
 
@@ -26,7 +28,7 @@ public class AppointmentImportTests : IDisposable
     {
         connection.Open();
         factory = new TestDbFactory(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
-        importer = new AppointmentImporter(factory);
+        importer = new AppointmentImporter(factory, TestAudit.Log(factory, TimeProvider.System));
 
         using var db = factory.CreateDbContext();
         db.Database.EnsureCreated();
@@ -44,6 +46,17 @@ public class AppointmentImportTests : IDisposable
     }
 
     private Task<ImportPreview> PreviewAsync(string csv) => importer.AnalyzeAsync(new StringReader(csv));
+
+    [Fact]
+    public async Task Applying_an_import_records_what_it_changed()
+    {
+        await importer.ApplyAsync(await PreviewAsync(RealExport));
+
+        var entry = Assert.Single(TestAudit.Entries(factory));
+        Assert.Equal(AuditActions.AppointmentsImport, entry.Action);
+        Assert.Equal("Imported appointments for Mon 9 Nov to Thu 12 Nov 2026: 4 added, 0 updated", entry.Summary);
+        Assert.Contains("\"Added\":4", entry.Details);
+    }
 
     [Fact]
     public async Task The_real_export_headers_are_understood()

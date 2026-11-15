@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
+using TutorObservations.Tests.Audit;
 using TutorObservations.Web.Data;
 using TutorObservations.Web.Data.Tracking;
 
@@ -23,7 +24,7 @@ public sealed class ObservationCalendarTests : IDisposable
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 10, 22, 12, 0, 0, TimeSpan.Zero));
         clock.SetLocalTimeZone(TimeZoneInfo.Utc);
         var dbFactory = new Factory(options);
-        service = new TrackingService(dbFactory, clock, new SemesterService(dbFactory, clock));
+        service = new TrackingService(dbFactory, clock, new SemesterService(dbFactory, clock, TestAudit.Log(dbFactory, clock)), TestAudit.Log(dbFactory, clock));
     }
 
     public void Dispose() => connection.Dispose();

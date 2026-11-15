@@ -44,8 +44,13 @@ internal static class IdentityComponentsEndpointRouteBuilderExtensions
         accountGroup.MapPost("/Logout", async (
             ClaimsPrincipal user,
             [FromServices] SignInManager<ApplicationUser> signInManager,
+            [FromServices] TutorObservations.Web.Data.Audit.AccountAudit accountAudit,
             [FromForm] string returnUrl) =>
         {
+            if (user.Identity?.IsAuthenticated == true)
+            {
+                await accountAudit.SignedOutAsync(user);
+            }
             await signInManager.SignOutAsync();
             return TypedResults.LocalRedirect($"~/{returnUrl}");
         });

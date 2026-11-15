@@ -6,8 +6,10 @@
 @using Microsoft.AspNetCore.Identity
 @using Microsoft.AspNetCore.WebUtilities
 @using Microsoft.EntityFrameworkCore
+@using TutorObservations.Web.Data.Audit
 
 @inject UserManager<ApplicationUser> UserManager
+@inject AccountAudit AccountAudit
 @inject NavigationManager NavigationManager
 @inject IConfiguration Configuration
 
@@ -147,6 +149,7 @@
         if (!Roles.All.Contains(NewUser.Role))
         {
             errorMessage = "Choose a valid role.";
+            await AccountAudit.UserAdminRefusedAsync(AuditActions.UserCreate, $"{email}: {errorMessage}");
             return;
         }
 
@@ -163,10 +166,14 @@
         if (!created.Succeeded)
         {
             errorMessage = string.Join(" ", created.Errors.Select(e => e.Description));
+            await AccountAudit.UserAdminRefusedAsync(AuditActions.UserCreate, $"{email}: {errorMessage}");
             return;
         }
 
         await UserManager.AddToRoleAsync(user, NewUser.Role);
+        await AccountAudit.UserAdminAsync(AuditActions.UserCreate, user,
+            $"Added {user.DisplayName} ({email}) as {Roles.DisplayName(NewUser.Role)}",
+            details: new { Email = email, Role = NewUser.Role });
         await CreatePasswordLinkAsync(user);
         statusMessage = $"Added {user.DisplayName} as {Roles.DisplayName(NewUser.Role)}.";
         NewUser = new();
@@ -192,12 +199,19 @@
                 await UserManager.SetLockoutEnabledAsync(user, true);
                 await UserManager.SetLockoutEndDateAsync(user, DateTimeOffset.MaxValue);
                 await UserManager.UpdateSecurityStampAsync(user); // signs them out everywhere
+                await AccountAudit.UserAdminAsync(AuditActions.UserLock, user, $"Locked {user.Email} and signed them out everywhere");
                 statusMessage = $"Disabled {user.Email}.";
+                break;
+
+            case "disable":
+                errorMessage = "You can't disable your own account.";
+                await AccountAudit.UserAdminAsync(AuditActions.UserLock, user, $"{user.Email}: {errorMessage}", AuditOutcome.Refused);
                 break;
 
             case "enable":
                 await UserManager.SetLockoutEndDateAsync(user, null);
                 await UserManager.ResetAccessFailedCountAsync(user);
+                await AccountAudit.UserAdminAsync(AuditActions.UserUnlock, user, $"Unlocked {user.Email}");
                 statusMessage = $"Enabled {user.Email}.";
                 break;
 
@@ -217,6 +231,10 @@
             NavigationManager.ToAbsoluteUri("Account/ResetPassword").AbsoluteUri,
             new Dictionary<string, object?> { ["code"] = code });
         passwordLinkFor = user.Email;
+
+        // That a link was made and for whom; the link itself is a password and is never stored.
+        await AccountAudit.UserAdminAsync(AuditActions.UserResetLink, user,
+            $"Made a one-time password link for {user.Email} (valid {PasswordLinkExpiry})");
     }
 
     private async Task LoadUsersAsync()

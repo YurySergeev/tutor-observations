@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
+using TutorObservations.Tests.Audit;
 using TutorObservations.Web.Data;
 using TutorObservations.Web.Data.Scheduling;
 using TutorObservations.Web.Data.Tracking;
@@ -50,9 +51,9 @@ public sealed class ObserveNowTests : IDisposable
         factory = new TestDbFactory(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
         var clock = new FakeTimeProvider(new DateTimeOffset(Now, TimeSpan.Zero));
         clock.SetLocalTimeZone(TimeZoneInfo.Utc);
-        var semesters = new SemesterService(factory, clock);
-        tracking = new TrackingService(factory, clock, semesters);
-        scheduling = new SchedulingService(factory, semesters);
+        var semesters = new SemesterService(factory, clock, TestAudit.Log(factory, clock));
+        tracking = new TrackingService(factory, clock, semesters, TestAudit.Log(factory, clock));
+        scheduling = new SchedulingService(factory, semesters, TestAudit.Log(factory, clock));
 
         using var db = factory.CreateDbContext();
         db.Database.EnsureCreated();
