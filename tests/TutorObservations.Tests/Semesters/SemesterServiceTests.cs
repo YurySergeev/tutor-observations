@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Time.Testing;
+using TutorObservations.Tests.Audit;
 using TutorObservations.Web.Data;
 
 namespace TutorObservations.Tests.Semesters;
@@ -24,7 +25,7 @@ public class SemesterServiceTests : IDisposable
             .AddInterceptors(interceptor)
             .Options);
         clock.SetLocalTimeZone(TimeZoneInfo.Utc);
-        service = new SemesterService(factory, clock);
+        service = new SemesterService(factory, clock, TestAudit.Log(factory, clock));
 
         using var db = factory.CreateDbContext();
         db.Database.EnsureCreated();

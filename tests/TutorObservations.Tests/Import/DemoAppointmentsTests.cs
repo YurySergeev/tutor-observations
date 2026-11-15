@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using TutorObservations.DemoData;
+using TutorObservations.Tests.Audit;
 using TutorObservations.Web.Data;
 using TutorObservations.Web.Data.Import;
 using TutorObservations.Web.Data.Scheduling;
@@ -43,10 +44,10 @@ public sealed class DemoAppointmentsTests : IDisposable
     private async Task ImportWorkbookAsync()
     {
         using var xlsx = DemoWorkbookGenerator.Write(roster);
-        await new ObservationWorkbookImporter(factory).ImportAsync(ObservationWorkbookParser.Parse(xlsx), Fall2026, replace: false, dryRun: false);
+        await new ObservationWorkbookImporter(factory, TestAudit.Log(factory, TimeProvider.System)).ImportAsync(ObservationWorkbookParser.Parse(xlsx), Fall2026, replace: false, dryRun: false);
     }
 
-    private Task<ImportPreview> PreviewAsync() => new AppointmentImporter(factory).AnalyzeAsync(new StringReader(csv));
+    private Task<ImportPreview> PreviewAsync() => new AppointmentImporter(factory, TestAudit.Log(factory, TimeProvider.System)).AnalyzeAsync(new StringReader(csv));
 
     [Fact]
     public async Task Every_appointment_matches_a_tutor_on_the_workbook()
@@ -64,7 +65,7 @@ public sealed class DemoAppointmentsTests : IDisposable
     public async Task Importing_the_file_twice_adds_nothing_the_second_time()
     {
         await ImportWorkbookAsync();
-        var importer = new AppointmentImporter(factory);
+        var importer = new AppointmentImporter(factory, TestAudit.Log(factory, TimeProvider.System));
         await importer.ApplyAsync(await PreviewAsync());
 
         var again = await PreviewAsync();
@@ -78,11 +79,11 @@ public sealed class DemoAppointmentsTests : IDisposable
     public async Task Find_a_session_has_claimable_and_refused_appointments()
     {
         await ImportWorkbookAsync();
-        await new AppointmentImporter(factory).ApplyAsync(await PreviewAsync());
+        await new AppointmentImporter(factory, TestAudit.Log(factory, TimeProvider.System)).ApplyAsync(await PreviewAsync());
 
         var now = Today.AddHours(8); // before the first appointment of the day
         var clock = new FakeTimeProvider(new DateTimeOffset(now, TimeSpan.Zero));
-        var tutors = (await new TrackingService(factory, clock, new SemesterService(factory, clock)).GetRowsAsync())
+        var tutors = (await new TrackingService(factory, clock, new SemesterService(factory, clock, TestAudit.Log(factory, clock)), TestAudit.Log(factory, clock)).GetRowsAsync())
             .ToDictionary(t => t.Id);
         await using var db = factory.CreateDbContext();
         var sessions = await db.TutoringSessions.AsNoTracking().ToListAsync();

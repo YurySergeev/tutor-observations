@@ -7,6 +7,7 @@
 @inject SignInManager<ApplicationUser> SignInManager
 @inject UserManager<ApplicationUser> UserManager
 @inject IdentityRedirectManager RedirectManager
+@inject TutorObservations.Web.Data.Audit.AccountAudit AccountAudit
 @inject ILogger<LoginWith2fa> Logger
 
 <PageTitle>Two-factor authentication · Tutoring Observation Platform</PageTitle>
@@ -80,11 +81,13 @@
         else if (result.IsLockedOut)
         {
             Logger.LogWarning("User with ID '{UserId}' account locked out.", userId);
+            await AccountAudit.LockedOutAsync(user);
             RedirectManager.RedirectTo("Account/Lockout");
         }
         else
         {
             Logger.LogWarning("Invalid authenticator code entered for user with ID '{UserId}'.", userId);
+            await AccountAudit.SignInFailedAsync(user, "wrong authenticator code");
             message = "Error: Invalid authenticator code.";
         }
     }

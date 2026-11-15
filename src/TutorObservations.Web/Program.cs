@@ -41,6 +41,15 @@ builder.Services.ConfigureApplicationCookie(options =>
         : CookieSecurePolicy.Always;
     options.ExpireTimeSpan = TimeSpan.FromHours(8);
     options.SlidingExpiration = true;
+
+    // Every completed sign-in (password, passkey, two-factor or recovery code) goes to the audit log
+    // here, once. Pages that only re-issue the cookie after a change are not sign-ins.
+    options.Events.OnSignedIn = context =>
+        context.Principal is null || TutorObservations.Web.Data.Audit.AccountAudit.IsCookieRefresh(context.Request.Path)
+            ? Task.CompletedTask
+            : context.HttpContext.RequestServices
+                .GetRequiredService<TutorObservations.Web.Data.Audit.AccountAudit>()
+                .SignedInAsync(context.Principal);
 });
 
 // Re-check the account behind a sign-in cookie at most a minute after it was last checked
@@ -97,6 +106,13 @@ builder.Services.AddScoped<TutorObservations.Web.Data.Scheduling.SchedulingServi
 builder.Services.AddScoped<TutorObservations.Web.Data.Scheduling.AvailabilityService>();
 builder.Services.AddScoped<TutorObservations.Web.Data.Reports.ReportService>();
 builder.Services.AddScoped<TutorObservations.Web.Data.Statistics.StatisticsService>();
+
+// Audit log: who did what. The current user comes from the circuit on interactive pages and from
+// the request on static pages and endpoints, so both need to be available.
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<TutorObservations.Web.Data.Audit.ICurrentUser, TutorObservations.Web.Data.Audit.CurrentUser>();
+builder.Services.AddScoped<TutorObservations.Web.Data.Audit.AuditLog>();
+builder.Services.AddScoped<TutorObservations.Web.Data.Audit.AccountAudit>();
 
 if (!builder.Environment.IsDevelopment())
 {

@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
+using TutorObservations.Tests.Audit;
 using TutorObservations.Web.Data;
 using TutorObservations.Web.Data.Statistics;
 using TutorObservations.Web.Data.Tracking;
@@ -19,8 +20,8 @@ public class StatisticsServiceTests : IDisposable
         connection.Open();
         factory = new TestDbFactory(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
         var clock = new FakeTimeProvider(new DateTimeOffset(Now, TimeSpan.Zero));
-        var semesters = new SemesterService(factory, clock);
-        statistics = new StatisticsService(factory, new TrackingService(factory, clock, semesters), semesters, clock);
+        var semesters = new SemesterService(factory, clock, TestAudit.Log(factory, clock));
+        statistics = new StatisticsService(factory, new TrackingService(factory, clock, semesters, TestAudit.Log(factory, clock)), semesters, clock);
 
         using var db = factory.CreateDbContext();
         db.Database.EnsureCreated();

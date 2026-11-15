@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using TutorObservations.Web.Data.Audit;
 
 namespace TutorObservations.Web.Data;
 
@@ -24,6 +25,9 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     // A claim is an Observation with Status = Scheduled and TutoringSessionId set.
     public DbSet<TutoringSession> TutoringSessions => Set<TutoringSession>();
     public DbSet<ObserverAvailability> ObserverAvailabilities => Set<ObserverAvailability>();
+
+    // Who did what and when. Append only; see AuditLog.
+    public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -97,5 +101,15 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             .OnDelete(DeleteBehavior.Cascade);
         builder.Entity<ObserverAvailability>()
             .HasIndex(a => new { a.ProgramAssistantId, a.Day });
+
+        builder.Entity<AuditEntry>(e =>
+        {
+            e.Property(x => x.Outcome).HasConversion<string>().HasMaxLength(10);
+            // The Activity page: newest first, one person's actions, one thing's history, one kind of action.
+            e.HasIndex(x => x.OccurredAt);
+            e.HasIndex(x => new { x.UserId, x.OccurredAt });
+            e.HasIndex(x => new { x.EntityType, x.EntityId });
+            e.HasIndex(x => x.Action);
+        });
     }
 }

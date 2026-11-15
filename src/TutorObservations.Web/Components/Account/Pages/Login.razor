@@ -10,6 +10,7 @@
 @inject ILogger<Login> Logger
 @inject NavigationManager NavigationManager
 @inject IdentityRedirectManager RedirectManager
+@inject TutorObservations.Web.Data.Audit.AccountAudit AccountAudit
 
 <PageTitle>Log in · Tutoring Observation Platform</PageTitle>
 
@@ -96,6 +97,7 @@
         }
 
         SignInResult result;
+        var usedPasskey = !string.IsNullOrEmpty(Input.Passkey?.CredentialJson);
         if (!string.IsNullOrEmpty(Input.Passkey?.CredentialJson))
         {
             // When performing passkey sign-in, don't perform form validation.
@@ -114,6 +116,8 @@
             result = await SignInManager.PasswordSignInAsync(Input.Email, Input.Password, Input.RememberMe, lockoutOnFailure: true);
         }
 
+        // A successful sign-in is recorded by the sign-in cookie's OnSignedIn event (Program.cs), which
+        // also covers the two-factor and recovery-code pages. Failures are recorded here.
         if (result.Succeeded)
         {
             Logger.LogInformation("User logged in.");
@@ -128,10 +132,15 @@
         else if (result.IsLockedOut)
         {
             Logger.LogWarning("User account locked out.");
+            await AccountAudit.LockedOutAsync(usedPasskey ? null : Input.Email);
             RedirectManager.RedirectTo("Account/Lockout");
         }
         else
         {
+            await AccountAudit.SignInFailedAsync(usedPasskey ? null : Input.Email,
+                usedPasskey ? "passkey not accepted"
+                : result.IsNotAllowed ? "account not confirmed"
+                : "wrong email or password");
             errorMessage = "Error: Invalid login attempt.";
         }
     }

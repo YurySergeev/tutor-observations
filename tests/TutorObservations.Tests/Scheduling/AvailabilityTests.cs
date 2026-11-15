@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using TutorObservations.Tests.Audit;
 using TutorObservations.Web.Data;
 using TutorObservations.Web.Data.Scheduling;
 
@@ -19,7 +20,7 @@ public class AvailabilityTests : IDisposable
     {
         connection.Open();
         factory = new TestDbFactory(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
-        service = new AvailabilityService(factory);
+        service = new AvailabilityService(factory, TestAudit.Log(factory, TimeProvider.System));
 
         using var db = factory.CreateDbContext();
         db.Database.EnsureCreated();
@@ -88,7 +89,26 @@ public class AvailabilityTests : IDisposable
         // Ordered by day, so Monday comes before Wednesday.
         Assert.Equal(DayOfWeek.Monday, blocks[0].Day);
 
-        await service.RemoveAsync(blocks[0].Id);
+        Assert.True((await service.RemoveAsync(blocks[0].Id, programAssistantId: 5)).Success);
         Assert.Single(await service.ListAsync(5));
+    }
+
+    [Fact]
+    public async Task Nobody_can_remove_another_observers_block()
+    {
+        await service.AddAsync(5, DayOfWeek.Monday, new TimeOnly(9, 0), new TimeOnly(12, 0));
+        var block = (await service.ListAsync(5)).Single();
+
+        var result = await service.RemoveAsync(block.Id, programAssistantId: 6);
+
+        Assert.False(result.Success);
+        Assert.Equal("You can only remove your own availability.", result.Error);
+        Assert.Single(await service.ListAsync(5));
+    }
+
+    [Fact]
+    public async Task Removing_a_block_that_is_already_gone_is_fine()
+    {
+        Assert.True((await service.RemoveAsync(12345, programAssistantId: 5)).Success);
     }
 }

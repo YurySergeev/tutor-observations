@@ -1,7 +1,9 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using TutorObservations.Tests;
+using TutorObservations.Tests.Audit;
 using TutorObservations.Web.Data;
+using TutorObservations.Web.Data.Audit;
 using TutorObservations.Web.Data.Import;
 
 namespace TutorObservations.Tests.Import;
@@ -220,7 +222,7 @@ public sealed class ObservationWorkbookImporterTests : IDisposable
     [Fact]
     public async Task Saves_everything()
     {
-        var result = await new ObservationWorkbookImporter(factory).ImportAsync(Parsed(), Fall2026, replace: false, dryRun: false);
+        var result = await new ObservationWorkbookImporter(factory, TestAudit.Log(factory, TimeProvider.System)).ImportAsync(Parsed(), Fall2026, replace: false, dryRun: false);
 
         Assert.True(result.Saved);
         await using var db = factory.CreateDbContext();
@@ -234,7 +236,7 @@ public sealed class ObservationWorkbookImporterTests : IDisposable
     [Fact]
     public async Task Dry_run_saves_nothing()
     {
-        var result = await new ObservationWorkbookImporter(factory).ImportAsync(Parsed(), Fall2026, replace: false, dryRun: true);
+        var result = await new ObservationWorkbookImporter(factory, TestAudit.Log(factory, TimeProvider.System)).ImportAsync(Parsed(), Fall2026, replace: false, dryRun: true);
 
         Assert.False(result.Saved);
         await using var db = factory.CreateDbContext();
@@ -245,7 +247,7 @@ public sealed class ObservationWorkbookImporterTests : IDisposable
     [Fact]
     public async Task Refuses_to_load_twice_unless_replacing()
     {
-        var importer = new ObservationWorkbookImporter(factory);
+        var importer = new ObservationWorkbookImporter(factory, TestAudit.Log(factory, TimeProvider.System));
         await importer.ImportAsync(Parsed(), Fall2026, replace: false, dryRun: false);
 
         await Assert.ThrowsAsync<ImportBlockedException>(() => importer.ImportAsync(Parsed(), Fall2026, replace: false, dryRun: false));
@@ -255,6 +257,28 @@ public sealed class ObservationWorkbookImporterTests : IDisposable
         await using var db = factory.CreateDbContext();
         Assert.Equal(4, await db.Tutors.CountAsync());
         Assert.Equal(6, await db.Observations.CountAsync());
+    }
+
+    [Fact]
+    public async Task Each_import_is_recorded_as_the_command_line_and_a_dry_run_is_not()
+    {
+        var audit = new AuditLog(factory, TimeProvider.System, new CommandLineUser());
+        var importer = new ObservationWorkbookImporter(factory, audit);
+
+        await importer.ImportAsync(Parsed(), Fall2026, replace: false, dryRun: true);
+        Assert.Empty(TestAudit.Entries(factory));
+
+        await importer.ImportAsync(Parsed(), Fall2026, replace: false, dryRun: false);
+        await Assert.ThrowsAsync<ImportBlockedException>(() => importer.ImportAsync(Parsed(), Fall2026, replace: false, dryRun: false));
+        await importer.ImportAsync(Parsed(), Fall2026, replace: true, dryRun: false);
+
+        var entries = TestAudit.Entries(factory);
+        Assert.All(entries, e => Assert.Equal((AuditActions.WorkbookImport, "command line"), (e.Action, e.UserName)));
+        Assert.Equal([AuditOutcome.Succeeded, AuditOutcome.Refused, AuditOutcome.Succeeded], entries.Select(e => e.Outcome));
+        Assert.StartsWith("Imported the workbook for", entries[0].Summary);
+        Assert.Contains("4 tutors", entries[0].Summary);
+        Assert.Contains("6 observations", entries[0].Summary);
+        Assert.EndsWith("(replaced the existing data)", entries[2].Summary);
     }
 
 }

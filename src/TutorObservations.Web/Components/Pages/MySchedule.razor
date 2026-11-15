@@ -326,8 +326,15 @@ else if (blocks is not null)
     private async Task RemoveBlockAsync(int id)
     {
         errorMessage = statusMessage = null;
-        await Availability.RemoveAsync(id);
-        statusMessage = "Block removed.";
+        var result = await Availability.RemoveAsync(id, observerId);
+        if (result.Success)
+        {
+            statusMessage = "Block removed.";
+        }
+        else
+        {
+            errorMessage = result.Error;
+        }
         await LoadAsync();
     }
 }

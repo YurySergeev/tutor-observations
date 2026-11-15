@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using TutorObservations.DemoData;
+using TutorObservations.Tests.Audit;
 using TutorObservations.Web.Data;
 using TutorObservations.Web.Data.Import;
 using TutorObservations.Web.Data.Tracking;
@@ -139,9 +140,9 @@ public sealed class DemoWorkbookTests : IDisposable
     [Fact]
     public async Task Every_tracking_grid_view_has_someone_in_it()
     {
-        await new ObservationWorkbookImporter(factory).ImportAsync(Parse(Options), Fall2026, replace: false, dryRun: false);
+        await new ObservationWorkbookImporter(factory, TestAudit.Log(factory, TimeProvider.System)).ImportAsync(Parse(Options), Fall2026, replace: false, dryRun: false);
         var clock = new FakeTimeProvider(new DateTimeOffset(Today.AddHours(12), TimeSpan.Zero));
-        var rows = await new TrackingService(factory, clock, new SemesterService(factory, clock)).GetRowsAsync();
+        var rows = await new TrackingService(factory, clock, new SemesterService(factory, clock, TestAudit.Log(factory, clock)), TestAudit.Log(factory, clock)).GetRowsAsync();
 
         foreach (var filter in ObservationRules.Filters)
         {
