@@ -224,6 +224,25 @@ az containerapp update -n $APP -g $RG --remove-env-vars Bootstrap__AdminPassword
 az containerapp secret remove -n $APP -g $RG --secret-names admin-pwd
 ```
 
+**Test accounts for evaluators.** Setting one more secret creates an account per role, all with the same
+password, so the team and the stakeholder can see what each role sees:
+
+| Sign in as | Role | Sees |
+|---|---|---|
+| `pa@example.com` | Program Assistant | Statistics, Calendar, Observe Now, Find a Session, My Schedule |
+| `ga@example.com` | Graduate Assistant | everything above, plus Import Appointments, Reports, Semesters, Users, Activity |
+| `depthead@example.com` | Department Head | the same as a Graduate Assistant |
+
+```powershell
+$TESTPWD = Read-Host "Shared test password (10+, upper/lower/digit and one of - _ .)"
+az containerapp secret set -n $APP -g $RG --secrets "test-pwd=$TESTPWD"
+az containerapp update -n $APP -g $RG --set-env-vars "Demo__TestAccounts__Password=secretref:test-pwd"
+```
+
+The accounts are created at the next start, and their password is set back to this one at every start.
+Demo sites only: never set this where real records are stored. To turn it off, remove the variable
+(`--remove-env-vars Demo__TestAccounts__Password`) and lock the three accounts on **Users**.
+
 What the settings do: `Database__InitializeOnStartup=true` applies migrations at start-up, so a new
 migration needs no manual step. `min-replicas 0` means the app costs nothing when idle and the first
 request after a pause is slow. `max-replicas 1` because Blazor Server keeps each user's session in one

@@ -8,7 +8,8 @@ namespace TutorObservations.Web.Data;
 //  1. applies EF Core migrations,
 //  2. creates the roles,
 //  3. creates the first admin account from configuration if no admin exists yet,
-//  4. in Development only, creates one sign-in-ready account per role from DevAccounts.
+//  4. in Development only, creates one sign-in-ready account per role from DevAccounts,
+//  5. on a demo site only, does the same from Demo:TestAccounts when its password is set.
 public static class DbInitializer
 {
     public static async Task InitializeAsync(IServiceProvider services)
@@ -51,7 +52,17 @@ public static class DbInitializer
         // DevAccounts section is absent, which is the case for every non-dev settings file.
         if (env.IsDevelopment())
         {
-            await SeedDevAccountsAsync(userManager, config, logger);
+            await SeedAccountsAsync(userManager, config, logger, "DevAccounts", keepPassword: false);
+        }
+
+        // The hosted demo: one account per role sharing one password, so the team and the stakeholder
+        // can see what each role sees. Off unless Demo:TestAccounts:Password is set, which must never
+        // be done on a site holding real records. The password is put back at every start, so one
+        // tester changing it cannot lock the others out.
+        if (!string.IsNullOrWhiteSpace(config["Demo:TestAccounts:Password"]))
+        {
+            logger.LogWarning("Demo test accounts are ON: shared-password accounts exist for every role.");
+            await SeedAccountsAsync(userManager, config, logger, "Demo:TestAccounts", keepPassword: true);
         }
     }
 
@@ -105,11 +116,13 @@ public static class DbInitializer
         public string Role { get; init; } = "";
     }
 
-    private static async Task SeedDevAccountsAsync(
-        UserManager<ApplicationUser> userManager, IConfiguration config, ILogger logger)
+    // section: "DevAccounts" or "Demo:TestAccounts"; each has Users and a Password.
+    // keepPassword: also set an existing account back to the configured password and unlock it.
+    private static async Task SeedAccountsAsync(
+        UserManager<ApplicationUser> userManager, IConfiguration config, ILogger logger, string section, bool keepPassword)
     {
-        var password = config["DevAccounts:Password"];
-        var accounts = config.GetSection("DevAccounts:Users").Get<DevAccount[]>();
+        var password = config[$"{section}:Password"];
+        var accounts = config.GetSection($"{section}:Users").Get<DevAccount[]>();
         if (accounts is null || accounts.Length == 0)
         {
             return;
@@ -118,7 +131,7 @@ public static class DbInitializer
         {
             // The password is a user-secret, so it never sits in the repo.
             logger.LogInformation(
-                "Dev accounts not created: set DevAccounts:Password with dotnet user-secrets (see the README).");
+                "Dev accounts not created: set {Section}:Password with dotnet user-secrets (see the README).", section);
             return;
         }
 
@@ -152,6 +165,22 @@ public static class DbInitializer
                 }
 
                 logger.LogInformation("Created dev account {Email} as {Role}.", account.Email, account.Role);
+            }
+            else if (keepPassword && !await userManager.CheckPasswordAsync(user, password))
+            {
+                var token = await userManager.GeneratePasswordResetTokenAsync(user);
+                var reset = await userManager.ResetPasswordAsync(user, token, password);
+                if (!reset.Succeeded)
+                {
+                    logger.LogError("Could not reset the password of {Email}: {Errors}",
+                        account.Email, string.Join("; ", reset.Errors.Select(e => e.Description)));
+                }
+            }
+
+            if (keepPassword)
+            {
+                await userManager.SetLockoutEndDateAsync(user, null);
+                await userManager.ResetAccessFailedCountAsync(user);
             }
 
             if (!await userManager.IsInRoleAsync(user, account.Role))
