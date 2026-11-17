@@ -5,6 +5,13 @@
 
 <h1>Tutoring Observation Platform</h1>
 
+<AuthorizeView>
+    <p class="text-secondary mb-3">
+        Signed in as <strong>@context.User.Identity?.Name</strong>
+        &middot; <span class="badge text-bg-secondary">@RoleLabel(context.User)</span>
+    </p>
+</AuthorizeView>
+
 <p class="lead" style="max-width:62ch">
     The Tutoring Observation Platform replaces the spreadsheet the Academic Success Center has used to plan and
     record tutor observations. It holds the tutor roster, the appointments imported from Navigate,
@@ -20,6 +27,7 @@
 
 <div class="row g-3 mt-1">
 
+    <AuthorizeView Roles="@Roles.Staff">
     <div class="col-md-6">
         <div class="card h-100 position-relative">
             <div class="card-body">
@@ -35,6 +43,7 @@
             </div>
         </div>
     </div>
+    </AuthorizeView>
 
     <div class="col-md-6">
         <div class="card h-100 position-relative">
@@ -53,6 +62,7 @@
         </div>
     </div>
 
+    <AuthorizeView Roles="@Roles.Staff">
     <div class="col-md-6">
         <div class="card h-100 position-relative">
             <div class="card-body">
@@ -68,7 +78,9 @@
             </div>
         </div>
     </div>
+    </AuthorizeView>
 
+    <AuthorizeView Roles="@Roles.Staff">
     <div class="col-md-6">
         <div class="card h-100 position-relative">
             <div class="card-body">
@@ -83,7 +95,9 @@
             </div>
         </div>
     </div>
+    </AuthorizeView>
 
+    <AuthorizeView Roles="@Roles.Staff">
     <div class="col-md-6">
         <div class="card h-100 position-relative">
             <div class="card-body">
@@ -99,6 +113,7 @@
             </div>
         </div>
     </div>
+    </AuthorizeView>
 
     <div class="col-md-6">
         <div class="card h-100">
@@ -114,6 +129,7 @@
         </div>
     </div>
 
+    <AuthorizeView Roles="@Roles.Admins">
     <div class="col-md-6">
         <div class="card h-100 position-relative">
             <div class="card-body">
@@ -129,7 +145,9 @@
             </div>
         </div>
     </div>
+    </AuthorizeView>
 
+    <AuthorizeView Roles="@Roles.Admins">
     <div class="col-md-6">
         <div class="card h-100 position-relative">
             <div class="card-body">
@@ -144,7 +162,9 @@
             </div>
         </div>
     </div>
+    </AuthorizeView>
 
+    <AuthorizeView Roles="@Roles.Admins">
     <div class="col-md-6">
         <div class="card h-100 position-relative">
             <div class="card-body">
@@ -160,7 +180,9 @@
             </div>
         </div>
     </div>
+    </AuthorizeView>
 
+    <AuthorizeView Roles="@Roles.Admins">
     <div class="col-md-6">
         <div class="card h-100 position-relative">
             <div class="card-body">
@@ -176,7 +198,9 @@
             </div>
         </div>
     </div>
+    </AuthorizeView>
 
+    <AuthorizeView Roles="@Roles.Admins">
     <div class="col-md-6">
         <div class="card h-100 position-relative">
             <div class="card-body">
@@ -192,6 +216,7 @@
             </div>
         </div>
     </div>
+    </AuthorizeView>
 
 </div>
 
@@ -203,3 +228,11 @@
 <p class="text-secondary small mt-4 mb-0">
     Something wrong, or an idea for it? Tell a Graduate Assistant.
 </p>
+
+@code {
+    private static string RoleLabel(System.Security.Claims.ClaimsPrincipal user) =>
+        user.IsInRole(Roles.DepartmentHead) ? Roles.DisplayName(Roles.DepartmentHead)
+        : user.IsInRole(Roles.GraduateAssistant) ? Roles.DisplayName(Roles.GraduateAssistant)
+        : user.IsInRole(Roles.ProgramAssistant) ? Roles.DisplayName(Roles.ProgramAssistant)
+        : "No role";
+}
