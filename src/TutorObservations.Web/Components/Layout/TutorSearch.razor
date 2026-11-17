@@ -1,0 +1,70 @@
+@rendermode InteractiveServer
+@using TutorObservations.Web.Data
+@using TutorObservations.Web.Data.Tracking
+@inject TutorSearchService Search
+@inject NavigationManager Navigation
+
+<AuthorizeView Roles="@Roles.Admins">
+    <div class="tutor-search">
+        <input class="form-control form-control-sm" type="search" autocomplete="off"
+               placeholder="Search tutors by name or username"
+               aria-label="Search tutors"
+               value="@text" @oninput="OnInput" @onkeydown="OnKey" />
+
+        @if (searched && text.Trim().Length >= 2)
+        {
+            <ul class="list-group tutor-search-results">
+                @if (results.Count == 0)
+                {
+                    <li class="list-group-item text-secondary small">No tutor matches &ldquo;@text&rdquo;.</li>
+                }
+                else
+                {
+                    @foreach (var t in results)
+                    {
+                        <li class="list-group-item list-group-item-action" role="button" @onclick="() => Open(t.TutorId)">
+                            <strong>@t.LastName, @t.FirstName</strong>
+                            <span class="text-secondary small ms-2">@t.User</span>
+                            @if (!string.IsNullOrEmpty(t.Status))
+                            {
+                                <span class="badge text-bg-secondary ms-2">@t.Status</span>
+                            }
+                        </li>
+                    }
+                }
+            </ul>
+        }
+    </div>
+</AuthorizeView>
+
+@code {
+    private string text = "";
+    private List<TutorMatch> results = [];
+    private bool searched;
+
+    private async Task OnInput(ChangeEventArgs e)
+    {
+        text = e.Value?.ToString() ?? "";
+        results = await Search.SearchAsync(text);
+        searched = true;
+    }
+
+    private void OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") Clear();
+        else if (e.Key == "Enter" && results.Count > 0) Open(results[0].TutorId);
+    }
+
+    private void Open(int tutorId)
+    {
+        Clear();
+        Navigation.NavigateTo($"/observation/{tutorId}");
+    }
+
+    private void Clear()
+    {
+        text = "";
+        results = [];
+        searched = false;
+    }
+}

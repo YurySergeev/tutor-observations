@@ -130,6 +130,7 @@ if (!builder.Environment.IsDevelopment())
     });
 }
 
+builder.Services.AddScoped<TutorObservations.Web.Data.Tracking.TutorSearchService>();
 var app = builder.Build();
 
 if (app.Configuration.GetValue("Database:InitializeOnStartup", false))
