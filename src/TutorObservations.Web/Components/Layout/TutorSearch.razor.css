@@ -15,10 +15,11 @@
     transition: border-color 0.15s, box-shadow 0.15s;
 }
 
+/* Blue focus ring as elsewhere in the app: gold on white is too faint to see. */
 .tutor-search input:focus {
     outline: none;
-    border-color: #eaaa00;
-    box-shadow: 0 0 0 3px rgba(234, 170, 0, 0.3);
+    border-color: var(--ksu-blue-light);
+    box-shadow: 0 0 0 3px rgba(47, 97, 153, 0.3);
 }
 
 .tutor-search-results {
@@ -36,6 +37,8 @@
 }
 
 .tutor-search-results .list-group-item {
+    width: 100%;
+    text-align: left;
     padding: 0.65rem 1rem;
     border: 0;
     border-left: 3px solid transparent;
@@ -46,7 +49,9 @@
     border-top: 1px solid #f1f5f9;
 }
 
-.tutor-search-results .list-group-item-action:hover {
+.tutor-search-results .list-group-item-action:hover,
+.tutor-search-results .list-group-item-action:focus-visible {
     background: #f1f5f9;
-    border-left-color: #eaaa00;
+    border-left-color: var(--ksu-blue-light);
+    outline: none;
 }

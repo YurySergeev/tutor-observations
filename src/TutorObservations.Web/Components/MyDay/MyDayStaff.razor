@@ -1,7 +1,9 @@
 @using System.Security.Claims
 @using TutorObservations.Web.Data
+@using TutorObservations.Web.Data.Home
 @using TutorObservations.Web.Data.Scheduling
 @inject SchedulingService Scheduling
+@inject MyDayService MyDay
 @inject TimeProvider Clock
 @inject AuthenticationStateProvider AuthState
 
@@ -29,7 +31,7 @@ else
                             @foreach (var r in upcoming)
                             {
                                 <li class="mb-1">
-                                    <strong>@r.StartsAt?.ToString("ddd MMM d, h:mm tt")</strong><br />
+                                    <strong>@r.StartsAt?.ToString("ddd d MMM, h:mm tt")</strong><br />
                                     @r.TutorName
                                     @if (!string.IsNullOrEmpty(r.Course))
                                     {
@@ -62,7 +64,7 @@ else
                         <ul class="list-unstyled small mb-2">
                             @foreach (var r in overdue.Take(3))
                             {
-                                <li>@r.TutorName <span class="text-secondary">&middot; @r.StartsAt?.ToString("MMM d")</span></li>
+                                <li>@r.TutorName <span class="text-secondary">&middot; @r.StartsAt?.ToString("d MMM")</span></li>
                             }
                         </ul>
                     }
@@ -85,7 +87,7 @@ else
                         <ul class="list-unstyled small mb-2">
                             @foreach (var r in grabs.Take(3))
                             {
-                                <li>@r.StartsAt.ToString("ddd MMM d, h:mm tt") <span class="text-secondary">&middot; @r.TutorName</span></li>
+                                <li>@r.StartsAt.ToString("ddd d MMM, h:mm tt") <span class="text-secondary">&middot; @r.TutorName</span></li>
                             }
                         </ul>
                     }
@@ -98,9 +100,9 @@ else
 }
 
 @code {
-    private List<MyObservationRow>? upcoming;
-    private List<MyObservationRow>? overdue;
-    private List<SessionRow>? grabs;
+    private IReadOnlyList<MyObservationRow>? upcoming;
+    private IReadOnlyList<MyObservationRow>? overdue;
+    private IReadOnlyList<SessionRow>? grabs;
 
     private DateTime Now => Clock.GetLocalNow().DateTime;
 
@@ -117,12 +119,7 @@ else
             return;
         }
 
-        var mine = await Scheduling.ListMineAsync(id, Now);
-        var scheduled = mine.Where(r => r.Status == ObservationStatus.Scheduled).ToList();
-        upcoming = scheduled.Where(r => !r.IsOverdue).Take(3).ToList();
-        overdue = scheduled.Where(r => r.IsOverdue).ToList();
-
-        var board = await Scheduling.ListBoardAsync(id, Now.Date, Now.Date.AddDays(7), Now);
-        grabs = board.Where(r => r.UpForGrabs && r.Claimable).OrderBy(r => r.StartsAt).ToList();
+        var view = await MyDay.GetStaffAsync(id, Now);
+        (upcoming, overdue, grabs) = (view.Upcoming, view.Overdue, view.UpForGrabs);
     }
 }

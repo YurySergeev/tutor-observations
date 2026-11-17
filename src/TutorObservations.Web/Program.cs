@@ -106,6 +106,8 @@ builder.Services.AddScoped<TutorObservations.Web.Data.Scheduling.SchedulingServi
 builder.Services.AddScoped<TutorObservations.Web.Data.Scheduling.AvailabilityService>();
 builder.Services.AddScoped<TutorObservations.Web.Data.Reports.ReportService>();
 builder.Services.AddScoped<TutorObservations.Web.Data.Statistics.StatisticsService>();
+builder.Services.AddScoped<TutorObservations.Web.Data.Home.MyDayService>();
+builder.Services.AddScoped<TutorObservations.Web.Data.Tracking.TutorSearchService>();
 
 // Audit log: who did what. The current user comes from the circuit on interactive pages and from
 // the request on static pages and endpoints, so both need to be available.
@@ -130,7 +132,6 @@ if (!builder.Environment.IsDevelopment())
     });
 }
 
-builder.Services.AddScoped<TutorObservations.Web.Data.Tracking.TutorSearchService>();
 var app = builder.Build();
 
 if (app.Configuration.GetValue("Database:InitializeOnStartup", false))

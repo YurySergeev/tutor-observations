@@ -7,9 +7,11 @@ namespace TutorObservations.Web.Data;
 // Runs at startup when Database:InitializeOnStartup is true:
 //  1. applies EF Core migrations,
 //  2. creates the roles,
-//  3. creates the first admin account from configuration if no admin exists yet,
-//  4. in Development only, creates one sign-in-ready account per role from DevAccounts,
-//  5. on a demo site only, does the same from Demo:TestAccounts when its password is set.
+//  3. in Development only, creates one sign-in-ready account per role from DevAccounts, all with the
+//     DevAccounts:Password user-secret, and puts that password back at every start,
+//  4. creates the first admin account from configuration if no admin exists yet (hosted sites;
+//     locally the dev GA account already is one),
+//  5. on a demo site only, does the same as 3 from Demo:TestAccounts when its password is set.
 public static class DbInitializer
 {
     public static async Task InitializeAsync(IServiceProvider services)
@@ -46,14 +48,17 @@ public static class DbInitializer
 
         var userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
 
-        await EnsureBootstrapAdminAsync(userManager, config, logger);
-
         // Local convenience only. Never runs outside Development, and never when the
         // DevAccounts section is absent, which is the case for every non-dev settings file.
+        // Runs first, so the dev GA account counts as the admin and no separate one is needed.
+        // The password is put back at every start: every developer signs in the same way, whatever
+        // was changed or locked out while testing.
         if (env.IsDevelopment())
         {
-            await SeedAccountsAsync(userManager, config, logger, "DevAccounts", keepPassword: false);
+            await SeedAccountsAsync(userManager, config, logger, "DevAccounts", keepPassword: true);
         }
+
+        await EnsureBootstrapAdminAsync(userManager, config, logger);
 
         // The hosted demo: one account per role sharing one password, so the team and the stakeholder
         // can see what each role sees. Off unless Demo:TestAccounts:Password is set, which must never

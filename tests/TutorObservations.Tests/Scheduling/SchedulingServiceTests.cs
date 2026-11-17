@@ -74,6 +74,7 @@ public class SchedulingServiceTests : IDisposable
         Assert.Equal(5, observation.ProgramAssistantId);
         Assert.Equal(ObservationStatus.Scheduled, observation.Status);
         Assert.Null(observation.ObservationNumber); // numbered when it is completed, not when claimed
+        Assert.Equal(AppointmentType.Scheduled, observation.AppointmentType); // a claim is a booked appointment
         // Without this the tracking grid, which scopes every query by semester, never sees the claim.
         Assert.Equal(1, observation.SemesterId);
         Assert.Equal(Now.AddDays(3), observation.ScheduledDate);

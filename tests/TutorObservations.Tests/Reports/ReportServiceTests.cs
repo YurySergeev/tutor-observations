@@ -77,6 +77,22 @@ public class ReportServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Observation_detail_says_whether_it_was_a_scheduled_appointment_or_a_drop_in()
+    {
+        await using (var db = factory.CreateDbContext())
+        {
+            (await db.Observations.SingleAsync()).AppointmentType = AppointmentType.DropIn;
+            await db.SaveChangesAsync();
+        }
+
+        var rows = await reports.ObservationDetailAsync();
+
+        var column = Array.IndexOf(rows[0], "Appointment Type");
+        Assert.True(column > 0);
+        Assert.Equal("Drop-in", rows[1][column]);
+    }
+
+    [Fact]
     public async Task Tutor_progress_has_a_header_and_one_row_per_tutor()
     {
         var rows = await reports.TutorProgressAsync();

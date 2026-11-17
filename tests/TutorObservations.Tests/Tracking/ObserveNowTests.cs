@@ -87,6 +87,19 @@ public sealed class ObserveNowTests : IDisposable
         tracking.SaveFormAsync(1, observationId, form ?? new ObservationForm { ObservedAt = when }, status, "user-5", "pa@example.com", 5);
 
     [Fact]
+    public async Task Observe_now_tags_its_new_observation_as_a_drop_in_and_the_form_page_does_not()
+    {
+        var dropIn = await tracking.SaveFormAsync(1, null, new ObservationForm { ObservedAt = Now }, FormStatus.Draft,
+            "user-5", "pa@example.com", 5, dropIn: true);
+        var ordinary = await tracking.SaveFormAsync(1, null, new ObservationForm { ObservedAt = Now }, FormStatus.Draft,
+            "user-5", "pa@example.com", 5);
+
+        await using var db = Db();
+        Assert.Equal(AppointmentType.DropIn, (await db.Observations.SingleAsync(o => o.ObservationId == dropIn.ObservationId)).AppointmentType);
+        Assert.Null((await db.Observations.SingleAsync(o => o.ObservationId == ordinary.ObservationId)).AppointmentType);
+    }
+
+    [Fact]
     public async Task A_first_draft_creates_a_new_observation_and_leaves_the_old_booking_alone()
     {
         AddObservation(new Observation

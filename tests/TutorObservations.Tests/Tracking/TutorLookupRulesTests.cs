@@ -51,6 +51,13 @@ public class TutorLookupRulesTests
         Assert.Equal(["Mononym"], Found("mononym"));
     }
 
+    [Fact]
+    public void Search_matches_the_name_as_people_say_it()
+    {
+        Assert.Equal(["Okafor"], Found("dami okafor"));
+        Assert.Equal(["Lindqvist"], Found("Ada Lind"));
+    }
+
     [Theory]
     [InlineData(0, new[] { "Adamou" })]
     [InlineData(1, new[] { "Okafor", "Mononym" })]

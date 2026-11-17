@@ -69,23 +69,29 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and
    ```bash
    docker compose up -d
    ```
-2. Store your settings as user-secrets. They live in your user profile, never in the repo. Passwords
-   need 10+ characters with upper, lower, digit and symbol.
+2. Store your settings as user-secrets. They live in your user profile, never in the repo.
    ```bash
    # The sa password is the one in docker-compose.yml (or your MSSQL_SA_PASSWORD).
    dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Server=127.0.0.1,1433;Database=TutorObservations;User Id=sa;Password=<sa password>;TrustServerCertificate=True;MultipleActiveResultSets=true" --project src/TutorObservations.Web
 
-   # Your local admin account (admin@example.com).
-   dotnet user-secrets set "Bootstrap:AdminPassword" "<your password>" --project src/TutorObservations.Web
-
-   # Optional: one shared password for pa@, ga@ and depthead@example.com.
+   # One password for all three local accounts: 10+ characters with upper, lower, digit and symbol.
    dotnet user-secrets set "DevAccounts:Password" "<a password>" --project src/TutorObservations.Web
    ```
 3. Run it, then open http://localhost:5128:
    ```bash
    dotnet run --project src/TutorObservations.Web
    ```
-   The first start creates the database, applies the migrations, and creates the roles and accounts.
+   The first start creates the database, applies the migrations, and creates the roles and one account
+   per role, all with that password:
+
+   | Sign in as | Role |
+   |---|---|
+   | `pa@example.com` | Program Assistant |
+   | `ga@example.com` | Graduate Assistant |
+   | `depthead@example.com` | Department Head |
+
+   The password is put back, and the accounts unlocked, at every start, so whatever you change or lock
+   while testing, everyone signs in the same way. To change it, set the secret again and restart.
 
 Everyday commands:
 

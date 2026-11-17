@@ -1,7 +1,7 @@
+@using TutorObservations.Web.Data.Home
 @using TutorObservations.Web.Data.Statistics
 @using TutorObservations.Web.Data.Tracking
-@inject StatisticsService Stats
-@inject TrackingService Tracker
+@inject MyDayService MyDay
 
 <h2 class="h4 mt-4">Semester at a glance</h2>
 
@@ -30,7 +30,7 @@ else
         {
             <span>@stats.Time.DaysLeft days left.</span>
         }
-        @if (Behind)
+        @if (view!.BehindPace)
         {
             <span class="badge text-bg-warning align-middle">Behind pace</span>
         }
@@ -58,7 +58,7 @@ else
                             {
                                 <li>
                                     @t.TutorName
-                                    @if (t.Status == "New")
+                                    @if (ObservationRules.IsNew(t))
                                     {
                                         <span class="badge text-bg-secondary">New</span>
                                     }
@@ -101,23 +101,16 @@ else
 }
 
 @code {
+    private MyDayAdminView? view;
     private SemesterStatisticsResult? stats;
-    private List<TutorRow> none = [];
+    private IReadOnlyList<TutorRow> none = [];
     private bool loaded;
-
-    private bool Behind => stats?.NeededPerWeek is { } needed && stats.AveragePerWeekSoFar < needed;
 
     protected override async Task OnInitializedAsync()
     {
-        stats = await Stats.GetAsync(includeObservers: false);
-        if (stats is not null)
-        {
-            var rows = await Tracker.GetRowsAsync();
-            none = rows.Where(r => r.CompletedCount == 0)
-                       .OrderBy(r => r.Status == "New" ? 0 : 1)
-                       .ThenBy(r => r.LastName)
-                       .ToList();
-        }
+        view = await MyDay.GetAdminAsync();
+        stats = view.Stats;
+        none = view.FallingBehind;
         loaded = true;
     }
 }

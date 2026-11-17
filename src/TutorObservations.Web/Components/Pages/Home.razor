@@ -24,10 +24,11 @@
     <a class="btn btn-primary" href="observe-now">Observe now</a>
 </AuthorizeView>
 
+@* GAs and the Dept Head observe too, so everyone gets their own day; admins also get the semester. *@
 <AuthorizeView Roles="@Roles.Admins" Context="adminView">
     <MyDayAdmin />
 </AuthorizeView>
-<AuthorizeView Roles="@Roles.ProgramAssistant" Context="paView">
+<AuthorizeView Roles="@Roles.Staff" Context="staffView">
     <MyDayStaff />
 </AuthorizeView>
 

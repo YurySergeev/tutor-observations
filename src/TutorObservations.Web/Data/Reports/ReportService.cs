@@ -66,7 +66,7 @@ public class ReportService(IDbContextFactory<ApplicationDbContext> factory, Trac
         [
             ["Tutor Last Name", "Tutor First Name", "Kent Username", "Observation Number", "Status",
              "Scheduled Date", "Scheduled Time", "Completed Date", "Observer", "Observer Initials",
-             "Location", "Post-Observation Meeting", "Form Status", "Notes"],
+             "Location", "Post-Observation Meeting", "Form Status", "Appointment Type", "Notes"],
         ];
 
         foreach (var o in observations)
@@ -87,6 +87,12 @@ public class ReportService(IDbContextFactory<ApplicationDbContext> factory, Trac
                 o.Location?.Name ?? o.Form?.Location ?? "",
                 o.Form?.PostMeetingDate?.ToString(DateFormat) ?? "",
                 o.Form is null ? "Not started" : o.Form.Status,
+                o.AppointmentType switch
+                {
+                    AppointmentType.Scheduled => "Scheduled",
+                    AppointmentType.DropIn => "Drop-in",
+                    _ => "",
+                },
                 o.Notes ?? "",
             ]);
         }
