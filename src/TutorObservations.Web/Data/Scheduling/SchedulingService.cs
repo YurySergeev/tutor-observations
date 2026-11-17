@@ -115,6 +115,8 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
             TutoringSessionId = session.Id,
             SemesterId = semesterId,
             ScheduledDate = session.StartsAt,
+            // A claim is always on an imported, booked appointment. Drop-ins come from Observe Now.
+            AppointmentType = AppointmentType.Scheduled,
             Status = ObservationStatus.Scheduled,
         };
         db.Observations.Add(observation);

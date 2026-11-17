@@ -1,0 +1,91 @@
+@rendermode InteractiveServer
+@using TutorObservations.Web.Data
+@using TutorObservations.Web.Data.Tracking
+@inject TutorSearchService Search
+@inject NavigationManager Navigation
+
+<AuthorizeView Roles="@Roles.Admins">
+    @* Focus leaving the whole box (input and results) closes the list; Tab moves through the results. *@
+    <div class="tutor-search" @onfocusout="OnFocusOut" @onfocusin="() => open = true">
+        <input class="form-control form-control-sm" type="search" autocomplete="off"
+               placeholder="Search tutors by name or username"
+               aria-label="Search tutors"
+               aria-controls="tutor-search-results"
+               aria-expanded="@(ShowList ? "true" : "false")"
+               value="@text" @oninput="OnInput" @onkeydown="OnKey" />
+
+        @if (ShowList)
+        {
+            <div id="tutor-search-results" class="list-group tutor-search-results" role="list" @onkeydown="OnKey">
+                @if (results.Count == 0)
+                {
+                    <div class="list-group-item text-secondary small" role="listitem">No tutor matches &ldquo;@text&rdquo;.</div>
+                }
+                else
+                {
+                    @foreach (var t in results)
+                    {
+                        <button type="button" class="list-group-item list-group-item-action" role="listitem" @onclick="() => Open(t.TutorId)">
+                            <strong>@t.LastName, @t.FirstName</strong>
+                            <span class="text-secondary small ms-2">@t.User</span>
+                            @if (!string.IsNullOrEmpty(t.Status))
+                            {
+                                <span class="badge text-bg-secondary ms-2">@t.Status</span>
+                            }
+                        </button>
+                    }
+                }
+            </div>
+        }
+    </div>
+</AuthorizeView>
+
+@code {
+    private string text = "";
+    private List<TutorMatch> results = [];
+    private bool searched;
+    private bool open;
+
+    private bool ShowList => open && searched && text.Trim().Length >= TutorSearchService.MinimumLength;
+
+    private async Task OnInput(ChangeEventArgs e)
+    {
+        text = e.Value?.ToString() ?? "";
+        open = true;
+        var asked = text;
+        var found = await Search.SearchAsync(asked);
+        // Each keystroke searches. A slower, earlier search must not replace the results of a newer one.
+        if (asked != text)
+        {
+            return;
+        }
+        results = found;
+        searched = true;
+    }
+
+    // Leaving the box closes the list but keeps the text; the short wait lets a click on a result land first.
+    private async Task OnFocusOut()
+    {
+        await Task.Delay(150);
+        open = false;
+    }
+
+    private void OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") Clear();
+        else if (e.Key == "Enter" && results.Count > 0) Open(results[0].TutorId);
+    }
+
+    private void Open(int tutorId)
+    {
+        Clear();
+        Navigation.NavigateTo($"/observation/{tutorId}");
+    }
+
+    private void Clear()
+    {
+        text = "";
+        results = [];
+        searched = false;
+    }
+}

@@ -86,8 +86,8 @@ public static class ObservationRules
         _ => tutors,
     };
 
-    // The lookup on the Statistics page: tutors whose last name, first name or Kent username
-    // contains the text. Blank text keeps everyone.
+    // Tutor search, on Statistics and in the top bar: tutors whose last name, first name or Kent
+    // username contains the text, or whose name does as "Last, First" or "First Last". Blank text keeps everyone.
     public static IEnumerable<TutorRow> Search(string? text, IEnumerable<TutorRow> tutors)
     {
         var wanted = text?.Trim();
@@ -99,7 +99,8 @@ public static class ObservationRules
             t.LastName.Contains(wanted, StringComparison.OrdinalIgnoreCase)
             || t.FirstName.Contains(wanted, StringComparison.OrdinalIgnoreCase)
             || t.User.Contains(wanted, StringComparison.OrdinalIgnoreCase)
-            || t.TutorName.Contains(wanted, StringComparison.OrdinalIgnoreCase));
+            || t.TutorName.Contains(wanted, StringComparison.OrdinalIgnoreCase)
+            || $"{t.FirstName} {t.LastName}".Contains(wanted, StringComparison.OrdinalIgnoreCase));
     }
 
     // Tutors with exactly none, one, or both of the required observations, as the Statistics page
