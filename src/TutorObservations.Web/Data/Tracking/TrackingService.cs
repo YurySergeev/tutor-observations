@@ -364,7 +364,7 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
     // person's My Schedule). Submitting completes it and numbers it (ObservationNumbering).
     // Recorded as a draft save or a submit, with which observation; never the written feedback.
     public async Task<SavedForm> SaveFormAsync(int tutorId, int? observationId, ObservationForm form, string status,
-        string? userId, string? userName, int? observerProgramAssistantId, CancellationToken ct = default)
+        string? userId, string? userName, int? observerProgramAssistantId, bool dropIn = false, CancellationToken ct = default)
     {
         var action = status == FormStatus.Submitted ? AuditActions.FormSubmit : AuditActions.FormSaveDraft;
         string tutorName;
@@ -377,13 +377,13 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
 
         SavedForm? saved = null;
         await AuditedAsync(action, $"Form for {tutorName}", observationId, async () =>
-            saved = await SaveFormCoreAsync(tutorId, tutorName, observationId, form, status, userId, userName, observerProgramAssistantId, action, ct),
+            saved = await SaveFormCoreAsync(tutorId, tutorName, observationId, form, status, userId, userName, observerProgramAssistantId, dropIn, action, ct),
             nameof(Observation));
         return saved!;
     }
 
     private async Task<SavedForm> SaveFormCoreAsync(int tutorId, string tutorName, int? observationId, ObservationForm form, string status,
-        string? userId, string? userName, int? observerProgramAssistantId, string action, CancellationToken ct)
+        string? userId, string? userName, int? observerProgramAssistantId, bool dropIn, string action, CancellationToken ct)
     {
         if (status == FormStatus.Submitted && form.ObservedAt is null)
         {
@@ -405,6 +405,7 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
                 SemesterId = await CurrentSemesterIdAsync(ct),
                 ProgramAssistantId = observerProgramAssistantId,
                 ScheduledDate = form.ObservedAt,
+                AppointmentType = dropIn ? AppointmentType.DropIn : null,
                 Status = ObservationStatus.Scheduled,
             };
             db.Observations.Add(observation);
