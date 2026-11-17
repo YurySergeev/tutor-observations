@@ -1,5 +1,6 @@
 @page "/"
 @using TutorObservations.Web.Data
+@using TutorObservations.Web.Components.MyDay
 
 <PageTitle>Tutoring Observation Platform</PageTitle>
 
@@ -21,6 +22,13 @@
 
 <AuthorizeView Roles="@Roles.Staff">
     <a class="btn btn-primary" href="observe-now">Observe now</a>
+</AuthorizeView>
+
+<AuthorizeView Roles="@Roles.Admins" Context="adminView">
+    <MyDayAdmin />
+</AuthorizeView>
+<AuthorizeView Roles="@Roles.ProgramAssistant" Context="paView">
+    <MyDayStaff />
 </AuthorizeView>
 
 <h2 class="h4 mt-5">What you can do here</h2>

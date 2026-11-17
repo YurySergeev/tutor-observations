@@ -1,0 +1,128 @@
+@using System.Security.Claims
+@using TutorObservations.Web.Data
+@using TutorObservations.Web.Data.Scheduling
+@inject SchedulingService Scheduling
+@inject TimeProvider Clock
+@inject AuthenticationStateProvider AuthState
+
+<h2 class="h4 mt-4">My day</h2>
+
+@if (upcoming is null || overdue is null || grabs is null)
+{
+    <p><em>Loading&hellip;</em></p>
+}
+else
+{
+    <div class="row g-3 mb-4">
+
+        <div class="col-md-4">
+            <div class="card h-100">
+                <div class="card-body">
+                    <h3 class="h6 card-title">My next observations</h3>
+                    @if (upcoming.Count == 0)
+                    {
+                        <p class="text-secondary small mb-2">Nothing coming up. Pick one on <a href="observe">Find a Session</a>.</p>
+                    }
+                    else
+                    {
+                        <ul class="list-unstyled small mb-2">
+                            @foreach (var r in upcoming)
+                            {
+                                <li class="mb-1">
+                                    <strong>@r.StartsAt?.ToString("ddd MMM d, h:mm tt")</strong><br />
+                                    @r.TutorName
+                                    @if (!string.IsNullOrEmpty(r.Course))
+                                    {
+                                        <span class="text-secondary"> &middot; @r.Course</span>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                    }
+                    <a class="small" href="my-schedule">Open My Schedule</a>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-4">
+            <div class="card h-100 @(overdue.Count > 0 ? "border-warning" : "")">
+                <div class="card-body">
+                    <h3 class="h6 card-title">Needs closing</h3>
+                    @if (overdue.Count == 0)
+                    {
+                        <p class="text-secondary small mb-2">Nothing past its date. You are caught up.</p>
+                    }
+                    else
+                    {
+                        <p class="small mb-2">
+                            <strong>@overdue.Count</strong> of your observations @(overdue.Count == 1 ? "is" : "are")
+                            past @(overdue.Count == 1 ? "its" : "their") date. Mark @(overdue.Count == 1 ? "it" : "each")
+                            completed, a no-show or cancelled.
+                        </p>
+                        <ul class="list-unstyled small mb-2">
+                            @foreach (var r in overdue.Take(3))
+                            {
+                                <li>@r.TutorName <span class="text-secondary">&middot; @r.StartsAt?.ToString("MMM d")</span></li>
+                            }
+                        </ul>
+                    }
+                    <a class="small" href="my-schedule">Close them on My Schedule</a>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-4">
+            <div class="card h-100">
+                <div class="card-body">
+                    <h3 class="h6 card-title">Up for grabs this week</h3>
+                    @if (grabs.Count == 0)
+                    {
+                        <p class="text-secondary small mb-2">No released appointments you can take right now.</p>
+                    }
+                    else
+                    {
+                        <p class="small mb-2"><strong>@grabs.Count</strong> released @(grabs.Count == 1 ? "appointment" : "appointments") you can pick up.</p>
+                        <ul class="list-unstyled small mb-2">
+                            @foreach (var r in grabs.Take(3))
+                            {
+                                <li>@r.StartsAt.ToString("ddd MMM d, h:mm tt") <span class="text-secondary">&middot; @r.TutorName</span></li>
+                            }
+                        </ul>
+                    }
+                    <a class="small" href="observe">Open Find a Session</a>
+                </div>
+            </div>
+        </div>
+
+    </div>
+}
+
+@code {
+    private List<MyObservationRow>? upcoming;
+    private List<MyObservationRow>? overdue;
+    private List<SessionRow>? grabs;
+
+    private DateTime Now => Clock.GetLocalNow().DateTime;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        if (await Scheduling.GetOrCreateObserverIdAsync(
+                auth.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "",
+                auth.User.Identity?.Name ?? "") is not { } id)
+        {
+            upcoming = [];
+            overdue = [];
+            grabs = [];
+            return;
+        }
+
+        var mine = await Scheduling.ListMineAsync(id, Now);
+        var scheduled = mine.Where(r => r.Status == ObservationStatus.Scheduled).ToList();
+        upcoming = scheduled.Where(r => !r.IsOverdue).Take(3).ToList();
+        overdue = scheduled.Where(r => r.IsOverdue).ToList();
+
+        var board = await Scheduling.ListBoardAsync(id, Now.Date, Now.Date.AddDays(7), Now);
+        grabs = board.Where(r => r.UpForGrabs && r.Claimable).OrderBy(r => r.StartsAt).ToList();
+    }
+}
