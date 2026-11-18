@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using TutorObservations.Web.Data.Audit;
+using TutorObservations.Web.Data.Mail;
 
 namespace TutorObservations.Web.Data;
 
@@ -28,6 +29,9 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
 
     // Who did what and when. Append only; see AuditLog.
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
+
+    // Emails waiting to go, and the record of those that went. See EmailOutboxProcessor.
+    public DbSet<OutboxEmail> OutboxEmails => Set<OutboxEmail>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -110,6 +114,17 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.HasIndex(x => new { x.UserId, x.OccurredAt });
             e.HasIndex(x => new { x.EntityType, x.EntityId });
             e.HasIndex(x => x.Action);
+        });
+
+        builder.Entity<OutboxEmail>(e =>
+        {
+            // Stored as text, like Observation.Status, so the table reads well in SQL tools.
+            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            // The sender takes the oldest due email, and counts the last hour's attempts.
+            e.HasIndex(x => new { x.Status, x.NextAttemptAt });
+            e.HasIndex(x => x.LastAttemptAt);
         });
     }
 }
