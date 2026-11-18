@@ -460,6 +460,49 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
 
     // ---- Helpers ---------------------------------------------------------------------------
 
+    // Takes back a submitted form right after submitting: the observation goes back to Scheduled without
+    // its number or completed date, and the form back to a draft. Only whoever submitted it may undo,
+    // and not once a later observation has been completed for the same tutor.
+    public async Task UndoSubmitAsync(int tutorId, int observationId, string? userId, CancellationToken ct = default)
+    {
+        await AuditedAsync(AuditActions.ObservationUndo, "Undo a submitted form", observationId, async () =>
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var observation = await db.Observations
+                .Include(o => o.Form)
+                .Include(o => o.Tutor)
+                .FirstOrDefaultAsync(o => o.ObservationId == observationId && o.TutorId == tutorId, ct);
+
+            if (observation is null || observation.Status != ObservationStatus.Completed
+                || observation.Form is null || observation.Form.Status != FormStatus.Submitted)
+            {
+                throw new TrackingException("That form is no longer submitted, so it can't be undone.");
+            }
+            if (observation.Form.ObserverId != userId)
+            {
+                throw new TrackingException("Only the person who submitted the form can undo it.");
+            }
+            if (observation.ObservationNumber is int number &&
+                await db.Observations.AnyAsync(o => o.TutorId == tutorId
+                    && o.SemesterId == observation.SemesterId
+                    && o.Status == ObservationStatus.Completed
+                    && o.ObservationNumber > number, ct))
+            {
+                throw new TrackingException("Another observation was completed for this tutor since, so this one can't be undone.");
+            }
+
+            observation.Status = ObservationStatus.Scheduled;
+            observation.CompletedDate = null;
+            observation.ObservationNumber = null;
+            observation.Form.Status = FormStatus.Draft;
+
+            await audit.AddAsync(db, new AuditRecord(AuditActions.ObservationUndo,
+                $"Undid the submitted form for {observation.Tutor.TutorName}",
+                EntityType: nameof(Observation), EntityId: observation.ObservationId.ToString()));
+            await db.SaveChangesAsync(ct);
+        }, nameof(Observation));
+    }
+
     private async Task<int?> CurrentSemesterIdAsync(CancellationToken ct) =>
         (await semesters.CurrentAsync(ct))?.SemesterId;
 

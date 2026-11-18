@@ -1,0 +1,52 @@
+@implements IDisposable
+
+@if (visible)
+{
+    <button type="button" class="btn btn-link p-0 ms-2 align-baseline" @onclick="ClickedAsync">Undo</button>
+}
+
+@code {
+    private static readonly TimeSpan Window = TimeSpan.FromSeconds(10);
+
+    private CancellationTokenSource? timer;
+    private object? shown;
+    private bool visible;
+
+    // A new object starts a new ten seconds; null hides the link.
+    [Parameter] public object? Offer { get; set; }
+    [Parameter] public EventCallback OnUndo { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(Offer, shown)) return;
+        shown = Offer;
+        StopTimer();
+        visible = Offer is not null;
+        if (visible) _ = ExpireAsync();
+    }
+
+    private async Task ExpireAsync()
+    {
+        var cts = timer = new CancellationTokenSource();
+        try { await Task.Delay(Window, cts.Token); }
+        catch (OperationCanceledException) { return; }
+        visible = false;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ClickedAsync()
+    {
+        StopTimer();
+        visible = false;
+        await OnUndo.InvokeAsync();
+    }
+
+    private void StopTimer()
+    {
+        timer?.Cancel();
+        timer?.Dispose();
+        timer = null;
+    }
+
+    public void Dispose() => StopTimer();
+}

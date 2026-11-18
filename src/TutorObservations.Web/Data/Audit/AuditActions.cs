@@ -26,6 +26,7 @@ public static class AuditActions
     public const string ObservationReassign = "observation.reassign";
     public const string ObservationComplete = "observation.complete";
     public const string ObservationNoShow = "observation.no-show";
+    public const string ObservationUndo = "observation.undo";
 
     // Availability
     public const string AvailabilityAdd = "availability.add";
@@ -71,6 +72,7 @@ public static class AuditActions
         new(ObservationReassign, "Scheduling", "Reassigned an observation"),
         new(ObservationComplete, "Scheduling", "Marked an observation completed"),
         new(ObservationNoShow, "Scheduling", "Marked a no-show"),
+        new(ObservationUndo, "Scheduling", "Undid a close"),
 
         new(AvailabilityAdd, "Availability", "Added availability"),
         new(AvailabilityRemove, "Availability", "Removed availability"),
