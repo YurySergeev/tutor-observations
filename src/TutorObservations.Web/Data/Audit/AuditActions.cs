@@ -18,6 +18,8 @@ public static class AuditActions
     public const string UserLock = "user.lock";
     public const string UserUnlock = "user.unlock";
     public const string UserResetLink = "user.reset-link";
+    public const string UserEmailQueued = "user.email-queued";
+    public const string UserBulkCreate = "user.bulk-create";
 
     // Scheduling
     public const string ObservationClaim = "observation.claim";
@@ -64,6 +66,8 @@ public static class AuditActions
         new(UserLock, "Users", "Locked a user"),
         new(UserUnlock, "Users", "Unlocked a user"),
         new(UserResetLink, "Users", "Made a password link"),
+        new(UserEmailQueued, "Users", "Queued an email to a user"),
+        new(UserBulkCreate, "Users", "Added users in bulk"),
 
         new(ObservationClaim, "Scheduling", "Claimed an appointment"),
         new(ObservationRelease, "Scheduling", "Released an observation"),

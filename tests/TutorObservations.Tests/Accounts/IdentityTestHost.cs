@@ -1,0 +1,116 @@
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
+using TutorObservations.Tests.Audit;
+using TutorObservations.Tests.Mail;
+using TutorObservations.Web.Data;
+using TutorObservations.Web.Data.Accounts;
+using TutorObservations.Web.Data.Audit;
+using TutorObservations.Web.Data.Mail;
+
+namespace TutorObservations.Tests.Accounts;
+
+// Identity, the audit log, the outbox and (from Task 7) UserAccountService wired as in Program.cs, over SQLite in
+// memory, with a fake clock, a fake mail transport and a GA signed in.
+internal sealed class IdentityTestHost : IDisposable
+{
+    private readonly SqliteConnection connection = new("DataSource=:memory:");
+    private readonly ServiceProvider services;
+    private readonly List<IServiceScope> scopes = [];
+    private readonly IServiceScope usersScope;
+
+    public FakeTimeProvider Clock { get; } = new(new DateTimeOffset(2026, 11, 18, 15, 0, 0, TimeSpan.Zero));
+    public FakeMailTransport Mail { get; } = new();
+    public FixedCurrentUser CurrentUser { get; } = new(TestAudit.Ga);
+    public EmailOptions Email { get; } = new()
+    {
+        Provider = EmailOptions.ProviderLog,
+        AppBaseUrl = "https://tutorobs.example/",
+        MaxPerMinute = 5,
+        MaxPerHour = 10,
+        MaxAttempts = 3,
+    };
+
+    public IdentityTestHost(bool emailOn = true)
+    {
+        connection.Open();
+
+        var s = new ServiceCollection();
+        s.AddLogging();
+        s.AddDataProtection().UseEphemeralDataProtectionProvider();
+        s.AddDbContextFactory<ApplicationDbContext>(o => o.UseSqlite(connection));
+        s.AddIdentityCore<ApplicationUser>(o =>
+            {
+                o.User.RequireUniqueEmail = true;
+                o.Password.RequiredLength = 10;
+            })
+            .AddRoles<IdentityRole>()
+            .AddEntityFrameworkStores<ApplicationDbContext>()
+            .AddDefaultTokenProviders();
+
+        s.Configure<DataProtectionTokenProviderOptions>(o => o.TokenLifespan = TimeSpan.FromDays(3)); // as Program.cs
+        s.AddSingleton<TimeProvider>(Clock);
+        s.AddSingleton<ICurrentUser>(CurrentUser);
+        s.AddSingleton(Options.Create(Email));
+        s.AddSingleton(new EmailFeature(emailOn));
+        s.AddSingleton<OutboxSignal>();
+        s.AddSingleton<IMailTransport>(Mail);
+        s.AddScoped<AuditLog>();
+        s.AddScoped<AccountAudit>();
+        s.AddScoped<EmailOutbox>();
+        s.AddScoped<EmailOutboxProcessor>();
+        s.AddScoped<UserAccountService>();
+
+        services = s.BuildServiceProvider();
+        usersScope = services.CreateScope();
+
+        using var db = Factory.CreateDbContext();
+        db.Database.EnsureCreated();
+        db.Roles.AddRange(Roles.All.Select(r => new IdentityRole(r) { NormalizedName = r.ToUpperInvariant() }));
+        db.SaveChanges();
+    }
+
+    // Each call resolves from a new scope, as each request or worker pass does in the app, so no
+    // tracked entities are shared between the services under test.
+    public T Get<T>() where T : notnull
+    {
+        var fresh = services.CreateScope();
+        scopes.Add(fresh);
+        return fresh.ServiceProvider.GetRequiredService<T>();
+    }
+
+    public IDbContextFactory<ApplicationDbContext> Factory => services.GetRequiredService<IDbContextFactory<ApplicationDbContext>>();
+
+    public UserManager<ApplicationUser> Users => usersScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+
+    public async Task<ApplicationUser> AddUserAsync(string email, string name = "Pat Observer", string role = Roles.ProgramAssistant)
+    {
+        var user = new ApplicationUser { UserName = email, Email = email, EmailConfirmed = true, DisplayName = name };
+        Assert.True((await Users.CreateAsync(user)).Succeeded);
+        Assert.True((await Users.AddToRoleAsync(user, role)).Succeeded);
+        return user;
+    }
+
+    public List<OutboxEmail> Outbox()
+    {
+        using var db = Factory.CreateDbContext();
+        return db.OutboxEmails.AsNoTracking().OrderBy(e => e.OutboxEmailId).ToList();
+    }
+
+    public List<AuditEntry> AuditEntries() => TestAudit.Entries(Factory);
+
+    public void Dispose()
+    {
+        foreach (var s in scopes)
+        {
+            s.Dispose();
+        }
+        usersScope.Dispose();
+        services.Dispose();
+        connection.Dispose();
+    }
+}

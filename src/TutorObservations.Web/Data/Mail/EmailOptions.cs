@@ -31,6 +31,10 @@ public sealed class EmailOptions
 
     public bool Enabled => !string.IsNullOrWhiteSpace(Provider);
 
+    // Provider names are not case-sensitive: "acs" and "Acs" mean the same.
+    public bool IsAcs => string.Equals(Provider?.Trim(), ProviderAcs, StringComparison.OrdinalIgnoreCase);
+    public bool IsLog => string.Equals(Provider?.Trim(), ProviderLog, StringComparison.OrdinalIgnoreCase);
+
     // Why this configuration cannot send. Empty when it can, or when email is off.
     public IReadOnlyList<string> Problems(bool isDevelopment)
     {
@@ -49,26 +53,27 @@ public sealed class EmailOptions
             problems.Add("Email:AppBaseUrl must use https outside Development");
         }
 
-        switch (Provider)
+        if (IsAcs)
         {
-            case ProviderAcs:
-                if (string.IsNullOrWhiteSpace(AcsConnectionString))
-                {
-                    problems.Add("Email:AcsConnectionString is not set");
-                }
-                if (string.IsNullOrWhiteSpace(FromAddress))
-                {
-                    problems.Add("Email:FromAddress is not set");
-                }
-                break;
-            case ProviderLog when !isDevelopment:
+            if (string.IsNullOrWhiteSpace(AcsConnectionString))
+            {
+                problems.Add("Email:AcsConnectionString is not set");
+            }
+            if (string.IsNullOrWhiteSpace(FromAddress))
+            {
+                problems.Add("Email:FromAddress is not set");
+            }
+        }
+        else if (IsLog)
+        {
+            if (!isDevelopment)
+            {
                 problems.Add("Email:Provider=Log writes password links to the log, so it only runs in Development");
-                break;
-            case ProviderLog:
-                break;
-            default:
-                problems.Add($"Email:Provider must be '{ProviderAcs}', '{ProviderLog}' or empty, not '{Provider}'");
-                break;
+            }
+        }
+        else
+        {
+            problems.Add($"Email:Provider must be '{ProviderAcs}', '{ProviderLog}' or empty, not '{Provider}'");
         }
 
         if (MaxPerMinute < 1 || MaxPerHour < 1 || MaxAttempts < 1)

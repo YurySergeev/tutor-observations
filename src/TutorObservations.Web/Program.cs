@@ -2,11 +2,13 @@ using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
+using TutorObservations.Web.Data.Accounts;
 using Microsoft.EntityFrameworkCore;
 using TutorObservations.Web.Components;
 using TutorObservations.Web.Components.Account;
 using TutorObservations.Web.Data;
 using TutorObservations.Web.Data.Import;
+using TutorObservations.Web.Data.Mail;
 using TutorObservations.Web.Data.Reports;
 
 // "dotnet run -- import <workbook.xlsx> ..." loads the ASC Excel workbook instead of starting the web server.
@@ -85,12 +87,18 @@ builder.Services.AddIdentityCore<ApplicationUser>(options =>
     .AddSignInManager()
     .AddDefaultTokenProviders();
 
-// One-time password links (Users page) stay valid this many days. There is no email service, so a
-// GA copies the link and sends it by hand; 3 days covers a weekend.
+// One-time password links stay valid this many days, whether emailed or copied from the Users page;
+// 3 days covers a weekend.
 builder.Services.Configure<DataProtectionTokenProviderOptions>(o =>
     o.TokenLifespan = TimeSpan.FromDays(builder.Configuration.GetValue("Identity:PasswordLinkDays", 3)));
 
+// Identity's own pages (forgot password, change email, resend confirmation) stay without email: only invitations and
+// password links are sent, through the outbox (Data/Mail).
 builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSender>();
+
+// Invitation and password-link emails. Off unless Email:Provider is set (see the README).
+var emailProblems = builder.AddEmail();
+builder.Services.AddScoped<UserAccountService>();
 
 // Liveness only. Deliberately no database check: probes would keep the free Azure SQL
 // database awake and use up its free allowance.
@@ -133,6 +141,15 @@ if (!builder.Environment.IsDevelopment())
 }
 
 var app = builder.Build();
+
+if (emailProblems.Count == 0 && !app.Services.GetRequiredService<EmailFeature>().On)
+{
+    app.Logger.LogInformation("Email is off (Email:Provider is not set)");
+}
+foreach (var problem in emailProblems)
+{
+    app.Logger.LogError("Email is off: {Problem}", problem);
+}
 
 if (app.Configuration.GetValue("Database:InitializeOnStartup", false))
 {

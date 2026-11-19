@@ -20,6 +20,20 @@ public class EmailOptionsTests
         Assert.Empty(options.Problems(isDevelopment: false));
     }
 
+    [Theory]
+    [InlineData("acs", false)]
+    [InlineData("ACS", false)]
+    [InlineData("log", true)]
+    [InlineData("LOG", true)]
+    public void Provider_names_are_not_case_sensitive(string provider, bool isLog)
+    {
+        var options = Acs();
+        options.Provider = provider;
+        Assert.Empty(options.Problems(isDevelopment: true));
+        Assert.Equal(isLog, options.IsLog);
+        Assert.Equal(!isLog, options.IsAcs);
+    }
+
     [Fact]
     public void A_complete_acs_setup_has_no_problems() =>
         Assert.Empty(Acs().Problems(isDevelopment: false));
