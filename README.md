@@ -12,6 +12,8 @@ Department Head can sign in.
 
 | Page | Who | What it is for |
 |---|---|---|
+| Home | everyone | Shows your role and only the tiles you can use. **My Day** sits under it: PAs see their next observations, overdue ones and appointments up for grabs this week; GAs and the Department Head see the semester pace and tutors still at zero observations. |
+| Tutor search | GA, Dept Head | The box in the top bar. Type part of a tutor's name or username and open their form. |
 | Statistics | everyone | Semester progress: tutors with none / one / both observations, observations by status, pace per week. **Look up an observation** opens the tutor grid (add, edit, delete tutors; open a tutor's form). |
 | Calendar | everyone | Month view of observations and of appointments free to claim. Claim or cancel from the day dialog. |
 | Observe Now | PA and above | Record an observation of any tutor right now, without an appointment. |
@@ -50,6 +52,7 @@ The things worth knowing before changing anything:
 - **Two kinds of cancel.** *Released* (the observer cannot make it) needs a reason and leaves the
   appointment open, so it shows as **up for grabs**. *Appointment cancelled* (student or tutor) closes
   the appointment too. "Up for grabs" is derived, not stored.
+- **Drop-in observations.** Observe Now has no appointment behind it, so the observation is tagged `AppointmentType.DropIn` instead of being linked to a session.
 - **Navigate stays the source of truth for appointments.** The CSV import adds and updates, never
   cancels, and never reads the student columns.
 - **Audit log.** Every data change, sign-in, failed sign-in, download and refused attempt is written to
