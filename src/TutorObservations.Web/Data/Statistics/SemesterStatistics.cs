@@ -92,6 +92,8 @@ public static class SemesterStatistics
         var statuses = Statuses(observations, now);
         var time = Time(semester, now.Date);
         var perWeek = CompletedPerWeek(observations, semester, time.TotalWeeks);
+        // A completed semester's readiness figures stop at its end date rather than aging forever.
+        var attentionDate = now.Date > semester.EndDate.Date ? semester.EndDate.Date : now.Date;
 
         // Only the two required observations count towards the total, so a third one for the same
         // tutor never pushes the semester past 100%.
@@ -109,12 +111,12 @@ public static class SemesterStatistics
             ObservationsRequired: required,
             statuses,
             new AttentionCounts(
-                ReadyForObservation2: observed.Count(t => ObservationRules.NeedsObservation2(t, now.Date)),
-                WaitingOnGap: observed.Count(t => t.ObsCount == 1 && !ObservationRules.NeedsObservation2(t, now.Date)),
+                ReadyForObservation2: observed.Count(t => ObservationRules.NeedsObservation2(t, attentionDate)),
+                WaitingOnGap: observed.Count(t => t.ObsCount == 1 && !ObservationRules.NeedsObservation2(t, attentionDate)),
                 ScheduledOverdue: statuses.ScheduledOverdue,
                 UpForGrabs: upForGrabs,
                 ReadyForObservation2New: observed.Count(t =>
-                    ObservationRules.IsNew(t) && ObservationRules.NeedsObservation2(t, now.Date))),
+                    ObservationRules.IsNew(t) && ObservationRules.NeedsObservation2(t, attentionDate))),
             perWeek,
             AveragePerWeekSoFar: elapsedWeeks > 0 ? Math.Round((double)doneSoFar / elapsedWeeks, 1) : 0,
             NeededPerWeek: time.WeeksLeft > 0 ? Math.Round((double)(required - counted) / time.WeeksLeft, 1) : null,

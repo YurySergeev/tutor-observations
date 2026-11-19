@@ -1,118 +1,70 @@
-@implements IDisposable
-
+@rendermode InteractiveServer
+@implements IAsyncDisposable
 @inject NavigationManager NavigationManager
+@inject IJSRuntime JS
 @using TutorObservations.Web.Data
 
-<div class="top-row ps-3 navbar navbar-dark">
-    <div class="container-fluid">
-        <a class="navbar-brand" href="">Tutoring Observation Platform</a>
+<div class="nav-shell" @ref="menuRoot">
+    <div class="top-row ps-3 navbar navbar-dark">
+        <div class="container-fluid">
+            <a class="navbar-brand" href="">Tutoring Observation Platform</a>
+        </div>
     </div>
-</div>
-
-<input type="checkbox" title="Navigation menu" class="navbar-toggler" />
-
-<div class="nav-scrollable" onclick="document.querySelector('.navbar-toggler').click()">
-    <nav class="nav flex-column">
-        <div class="nav-item px-3">
-            <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
-                <span class="bi bi-house-door-fill-nav-menu" aria-hidden="true"></span> Home
-            </NavLink>
-        </div>
-
-        <div class="nav-item px-3">
-            <NavLink class="nav-link" href="statistics">
-                <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> Statistics
-            </NavLink>
-        </div>
-
-        <div class="nav-item px-3">
-            <NavLink class="nav-link" href="calendar">
-                <span class="bi bi-calendar-nav-menu" aria-hidden="true"></span> Calendar
-            </NavLink>
-        </div>
-
-        <AuthorizeView Roles="@Roles.Staff">
-            <div class="nav-item px-3">
-                <NavLink class="nav-link" href="observe-now">
-                    <span class="bi bi-plus-square-fill-nav-menu" aria-hidden="true"></span> Observe Now
-                </NavLink>
+    <button type="button" id="navigation-toggle" class="navbar-toggler" data-nav-mobile-toggle aria-label="Navigation menu" aria-controls="main-navigation" aria-expanded="false"></button>
+    <div id="main-navigation" class="nav-body">
+        <nav class="primary-nav" aria-label="Main navigation">
+            <NavSection Id="overview" Title="Overview" Icon="bi-house-door-fill-nav-menu">
+                <NavLink @onclick="CloseNavigation" class="nav-link" href="" Match="NavLinkMatch.All">Home</NavLink>
+                <NavLink @onclick="CloseNavigation" class="nav-link" href="statistics">Statistics</NavLink>
+            </NavSection>
+            <NavSection Id="observations" Title="Observations" Icon="bi-calendar-nav-menu">
+                <NavLink @onclick="CloseNavigation" class="nav-link" href="calendar">Calendar</NavLink>
+                <AuthorizeView Roles="@Roles.Staff">
+                    <NavLink @onclick="CloseNavigation" class="nav-link" href="observe-now">Observe Now</NavLink>
+                    <NavLink @onclick="CloseNavigation" class="nav-link" href="observe">Find a Session</NavLink>
+                    <NavLink @onclick="CloseNavigation" class="nav-link" href="my-schedule">My Schedule</NavLink>
+                </AuthorizeView>
+            </NavSection>
+            <AuthorizeView Roles="@Roles.Admins">
+                <NavSection Id="data" Title="Data &amp; Imports" Icon="bi-list-nested-nav-menu">
+                    <NavLink @onclick="CloseNavigation" class="nav-link" href="reports">Reports</NavLink>
+                    <h3 class="flyout-subheading">Import data</h3>
+                    <NavLink @onclick="CloseNavigation" class="nav-link" href="import">Import Appointments</NavLink>
+                    <NavLink @onclick="CloseNavigation" class="nav-link" href="import-roster">Import Roster</NavLink>
+                </NavSection>
+                <NavSection Id="administration" Title="Administration" Icon="bi-lock-nav-menu">
+                    <NavLink @onclick="CloseNavigation" class="nav-link" href="admin/semesters">Semesters</NavLink>
+                    <NavLink @onclick="CloseNavigation" class="nav-link" href="admin/users">Users</NavLink>
+                    <NavLink @onclick="CloseNavigation" class="nav-link" href="admin/activity">Activity</NavLink>
+                </NavSection>
+            </AuthorizeView>
+            <div class="account-menu">
+                <NavSection Id="account" Title="Account" Icon="bi-person-nav-menu">
+                    <AuthorizeView>
+                        <Authorized>
+                            <p class="account-name">@context.User.Identity?.Name</p>
+                            <NavLink @onclick="CloseNavigation" class="nav-link" href="Account/Manage">Account settings</NavLink>
+                            <form action="Account/Logout" method="post">
+                                <AntiforgeryToken />
+                                <input type="hidden" name="ReturnUrl" value="@currentUrl" />
+                                <button type="submit" class="nav-link">Logout</button>
+                            </form>
+                        </Authorized>
+                        <NotAuthorized>
+                            <NavLink @onclick="CloseNavigation" class="nav-link" href="Account/Login">Login</NavLink>
+                        </NotAuthorized>
+                    </AuthorizeView>
+                </NavSection>
             </div>
-
-            <div class="nav-item px-3">
-                <NavLink class="nav-link" href="observe">
-                    <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> Find a Session
-                </NavLink>
-            </div>
-
-            <div class="nav-item px-3">
-                <NavLink class="nav-link" href="my-schedule">
-                    <span class="bi bi-calendar-nav-menu" aria-hidden="true"></span> My Schedule
-                </NavLink>
-            </div>
-        </AuthorizeView>
-
-        <AuthorizeView Roles="@Roles.Admins">
-            <div class="nav-item px-3">
-                <NavLink class="nav-link" href="import">
-                    <span class="bi bi-plus-square-fill-nav-menu" aria-hidden="true"></span> Import Appointments
-                </NavLink>
-            </div>
-
-            <div class="nav-item px-3">
-                <NavLink class="nav-link" href="reports">
-                    <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> Reports
-                </NavLink>
-            </div>
-
-            <div class="nav-item px-3">
-                <NavLink class="nav-link" href="admin/semesters">
-                    <span class="bi bi-calendar-nav-menu" aria-hidden="true"></span> Semesters
-                </NavLink>
-            </div>
-
-            <div class="nav-item px-3">
-                <NavLink class="nav-link" href="admin/users">
-                    <span class="bi bi-person-nav-menu" aria-hidden="true"></span> Users
-                </NavLink>
-            </div>
-
-            <div class="nav-item px-3">
-                <NavLink class="nav-link" href="admin/activity">
-                    <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> Activity
-                </NavLink>
-            </div>
-        </AuthorizeView>
-
-        <AuthorizeView>
-            <Authorized>
-                <div class="nav-item px-3">
-                    <NavLink class="nav-link" href="Account/Manage">
-                        <span class="bi bi-person-fill-nav-menu" aria-hidden="true"></span> @context.User.Identity?.Name
-                    </NavLink>
-                </div>
-                <div class="nav-item px-3">
-                    <form action="Account/Logout" method="post">
-                        <AntiforgeryToken />
-                        <input type="hidden" name="ReturnUrl" value="@currentUrl" />
-                        <button type="submit" class="nav-link">
-                            <span class="bi bi-arrow-bar-left-nav-menu" aria-hidden="true"></span> Logout
-                        </button>
-                    </form>
-                </div>
-            </Authorized>
-            <NotAuthorized>
-                <div class="nav-item px-3">
-                    <NavLink class="nav-link" href="Account/Login">
-                        <span class="bi bi-person-badge-nav-menu" aria-hidden="true"></span> Login
-                    </NavLink>
-                </div>
-            </NotAuthorized>
-        </AuthorizeView>
-    </nav>
+        </nav>
+    </div>
 </div>
 
 @code {
     private string? currentUrl;
+    private ElementReference menuRoot;
+    private IJSObjectReference? module;
+    private bool closeAfterNavigation;
 
     protected override void OnInitialized()
     {
@@ -120,15 +72,41 @@
         NavigationManager.LocationChanged += OnLocationChanged;
     }
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            module = await JS.InvokeAsync<IJSObjectReference>("import", $"./{Assets["Components/Layout/NavMenu.razor.js"]}");
+            await module.InvokeVoidAsync("attach", menuRoot);
+        }
+        if (closeAfterNavigation && module is not null)
+        {
+            closeAfterNavigation = false;
+            await module.InvokeVoidAsync("close", menuRoot);
+        }
+    }
+
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
     {
         currentUrl = NavigationManager.ToBaseRelativePath(e.Location);
-        StateHasChanged();
+        closeAfterNavigation = true;
+        _ = InvokeAsync(StateHasChanged);
     }
 
-    public void Dispose()
+    private async Task CloseNavigation()
+    {
+        if (module is null) return;
+        try { await module.InvokeVoidAsync("close", menuRoot); }
+        catch (JSDisconnectedException) { }
+    }
+
+    public async ValueTask DisposeAsync()
     {
         NavigationManager.LocationChanged -= OnLocationChanged;
+        if (module is not null)
+        {
+            try { await module.InvokeVoidAsync("dispose", menuRoot); await module.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+        }
     }
 }
-

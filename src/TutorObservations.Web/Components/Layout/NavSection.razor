@@ -1,0 +1,21 @@
+<div class="nav-group" data-nav-group>
+    <button type="button" class="nav-category" data-nav-trigger aria-expanded="false" aria-controls="@($"nav-{Id}-panel")">
+        <span class="bi @Icon" aria-hidden="true"></span>
+        <span>@Title</span>
+        <span class="nav-chevron" aria-hidden="true">&rsaquo;</span>
+    </button>
+    <section class="nav-flyout" id="@($"nav-{Id}-panel")" aria-labelledby="@($"nav-{Id}-title")" aria-hidden="true" inert>
+        <div class="flyout-heading">
+            <h2 id="@($"nav-{Id}-title")">@Title</h2>
+            <button type="button" class="flyout-close" data-nav-close aria-label="@($"Close {Title} menu")">&times;</button>
+        </div>
+        <div class="flyout-links">@ChildContent</div>
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string Icon { get; set; } = "bi-list-nested-nav-menu";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

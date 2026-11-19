@@ -7,12 +7,30 @@
 @using TutorObservations.Web.Data.Statistics
 @using TutorObservations.Web.Data.Tracking
 @inject StatisticsService StatisticsData
+@inject SemesterService Semesters
 @inject AuthenticationStateProvider AuthState
 @inject NavigationManager Navigation
 
 <PageTitle>Statistics · Tutoring Observation Platform</PageTitle>
 
 <h1>Statistics</h1>
+
+@if (semesterOptions.Count > 0)
+{
+    <div class="semester-picker mb-3">
+        <label class="form-label" for="statistics-semester">Semester</label>
+        <select id="statistics-semester" class="form-select" value="@(SemesterId ?? currentSemesterId)" @onchange="ChangeSemester">
+            @if (loaded && stats is null && SemesterId is not null)
+            {
+                <option value="@SemesterId" disabled>Semester not found</option>
+            }
+            @foreach (var semester in semesterOptions)
+            {
+                <option value="@semester.SemesterId">@semester.Name@(semester.SemesterId == currentSemesterId ? " (current)" : "")</option>
+            }
+        </select>
+    </div>
+}
 
 @if (!loaded)
 {
@@ -21,10 +39,17 @@
 else if (stats is null)
 {
     <p class="text-secondary">
-        There is no semester yet, so there is nothing to count.
-        @if (isAdmin)
+        @if (SemesterId is not null)
         {
-            <text>&nbsp;Create one on <a href="admin/semesters">Semesters</a>.</text>
+            <text>That semester could not be found. Choose another semester above.</text>
+        }
+        else
+        {
+            <text>There is no semester yet, so there is nothing to count.</text>
+            @if (isAdmin)
+            {
+                <text>&nbsp;Create one on <a href="admin/semesters">Semesters</a>.</text>
+            }
         }
     </p>
 }
@@ -32,16 +57,27 @@ else
 {
     var tutors = stats.Tutors;
 
-    <p class="text-secondary mb-3">
+    <p class="text-secondary mb-3" role="status">
         <strong>@stats.SemesterName</strong> &middot; @TimeText(stats)
     </p>
 
+    @if (!IsCurrentSemester)
+    {
+        <p class="stat-foot mb-3">
+            Observation figures are for @stats.SemesterName. Tutor totals and New / Returning / PA groups use the current roster;
+            historical roster snapshots are not stored. Readiness for an ended semester is measured at its end date.
+        </p>
+    }
+
     <div class="d-flex flex-wrap gap-2 mb-4">
-        <a class="btn btn-primary" href="@LookupUrl(open: true)">Look up an observation</a>
+        @if (IsCurrentSemester)
+        {
+            <a class="btn btn-primary" href="@LookupUrl(open: true)">Look up an observation</a>
+        }
         <a class="btn btn-outline-primary" href="calendar">Calendar</a>
         @if (isAdmin)
         {
-            <a class="btn btn-outline-primary" href="reports">Download the data</a>
+            <a class="btn btn-outline-primary" href="@(SemesterId is { } id ? $"reports?semester={id}" : "reports")">Download the data</a>
         }
     </div>
 
@@ -131,7 +167,10 @@ else
             <p class="stat-foot">
                 Program Assistants are not observed and are not counted:
                 @Count(stats.ProgramAssistants, ObservationRules.ProgramAssistants, null, "Program Assistants").
-                Select a number to list those tutors.
+                @if (IsCurrentSemester)
+                {
+                    <text>Select a number to list those tutors.</text>
+                }
             </p>
         </section>
 
@@ -177,20 +216,20 @@ else
                     <tr>
                         <th scope="row">Scheduled, date passed</th>
                         <td>
-                            @if (stats.Attention.ScheduledOverdue > 0)
+                            @if (stats.Attention.ScheduledOverdue > 0 && IsCurrentSemester)
                             {
                                 <a href="calendar" aria-label="@($"{stats.Attention.ScheduledOverdue} scheduled observations whose date has passed, on the calendar")">@stats.Attention.ScheduledOverdue</a>
                             }
                             else
                             {
-                                <text>0</text>
+                                @stats.Attention.ScheduledOverdue
                             }
                         </td>
                     </tr>
                     <tr>
                         <th scope="row">Up for grabs now</th>
                         <td>
-                            @if (stats.Attention.UpForGrabs > 0 && isStaff)
+                            @if (stats.Attention.UpForGrabs > 0 && isStaff && IsCurrentSemester)
                             {
                                 <a href="observe" aria-label="@($"{stats.Attention.UpForGrabs} appointments up for grabs, on Find a Session")">@stats.Attention.UpForGrabs</a>
                             }
@@ -276,7 +315,7 @@ else
         }
     </div>
 
-    @if (LookupOpen)
+    @if (LookupOpen && IsCurrentSemester)
     {
         <section class="lookup mt-4" id="lookup" aria-labelledby="lookup-title">
             <div class="d-flex align-items-center gap-3 mb-2">
@@ -333,7 +372,12 @@ else
     [SupplyParameterFromQuery(Name = "view")] public string? View { get; set; }
     [SupplyParameterFromQuery(Name = "done")] public int? Done { get; set; }
     [SupplyParameterFromQuery(Name = "q")] public string? Q { get; set; }
+    [SupplyParameterFromQuery(Name = "semester")] public int? SemesterId { get; set; }
 
+    private List<Semester> semesterOptions = [];
+    private int? currentSemesterId;
+    private int? loadedSemesterId;
+    private int loadVersion;
     private SemesterStatisticsResult? stats;
     private bool loaded;
     private bool isAdmin;
@@ -350,17 +394,23 @@ else
     // Nothing is listed until the user asks: a search, a group of tutors, or "Show all".
     private bool ResultsRequested => View is not null || Done is not null || !string.IsNullOrWhiteSpace(Q);
     private bool LookupOpen => Lookup is not null || ResultsRequested;
+    private bool IsCurrentSemester => SemesterId is null || SemesterId == currentSemesterId;
 
     protected override async Task OnInitializedAsync()
     {
         var user = (await AuthState.GetAuthenticationStateAsync()).User;
         isAdmin = user.IsInRole(Roles.GraduateAssistant) || user.IsInRole(Roles.DepartmentHead);
         isStaff = isAdmin || user.IsInRole(Roles.ProgramAssistant);
-        await LoadAsync();
+        semesterOptions = (await Semesters.AllAsync()).OrderByDescending(s => s.StartDate).ThenByDescending(s => s.SemesterId).ToList();
+        currentSemesterId = (await Semesters.CurrentAsync())?.SemesterId;
     }
 
-    protected override void OnParametersSet()
+    protected override async Task OnParametersSetAsync()
     {
+        if (!loaded || loadedSemesterId != SemesterId)
+        {
+            await LoadAsync();
+        }
         filter = ObservationRules.Filters.Contains(View) ? View! : ObservationRules.All;
         if (Done is < 0 or > ObservationRules.RequiredObservations)
         {
@@ -369,8 +419,8 @@ else
         doneText = Done?.ToString() ?? "";
         searchText = Q;
 
-        focusLookup = LookupOpen && !wasOpen;
-        wasOpen = LookupOpen;
+        focusLookup = LookupOpen && IsCurrentSemester && !wasOpen;
+        wasOpen = LookupOpen && IsCurrentSemester;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -385,8 +435,28 @@ else
     // Observer figures are for GA and Dept Head; the service returns none without this.
     private async Task LoadAsync()
     {
-        stats = await StatisticsData.GetAsync(includeObservers: isAdmin);
+        var version = ++loadVersion;
+        var selectedSemesterId = SemesterId;
+        loaded = false;
+        var result = await StatisticsData.GetAsync(includeObservers: isAdmin, semesterId: selectedSemesterId);
+        if (version != loadVersion) return;
+        stats = result;
+        loadedSemesterId = selectedSemesterId;
         loaded = true;
+    }
+
+    private void ChangeSemester(ChangeEventArgs args)
+    {
+        if (!int.TryParse(args.Value?.ToString(), out var selected)) return;
+        var uri = Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["semester"] = selected == currentSemesterId ? null : selected,
+            ["lookup"] = null,
+            ["view"] = null,
+            ["done"] = null,
+            ["q"] = null,
+        });
+        Navigation.NavigateTo(uri.Split('#')[0]);
     }
 
     private void SearchAsync() => Go();
@@ -407,8 +477,8 @@ else
     }
 
     // A count that opens the lookup on exactly those tutors. Zero is plain text: nothing to list.
-    private RenderFragment Count(int count, string view, int? done, string what) => count == 0
-        ? @<text>0</text>
+    private RenderFragment Count(int count, string view, int? done, string what) => count == 0 || !IsCurrentSemester
+        ? @<text>@count</text>
         : @<a href="@LookupUrl(view: view, done: done)" aria-label="@($"{count} {what}: list them")">@count</a>;
 
     private static string TimeText(SemesterStatisticsResult s) =>

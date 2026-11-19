@@ -1,0 +1,15 @@
+.roster-upload ::deep .file-pick { font-size: 1rem; max-width: 100%; }
+.roster-upload ::deep .file-pick::file-selector-button {
+    background: var(--ksu-blue);
+    color: #fff;
+    border: 0;
+    border-radius: 6px;
+    padding: 10px 18px;
+    margin-right: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.roster-upload ::deep .file-pick::file-selector-button:hover { background: #3730a3; }
+.preview-table { max-height: 24rem; }
+.preview-table thead { position: sticky; top: 0; background: white; z-index: 1; }
+.preview-list { max-height: 16rem; overflow-y: auto; }
