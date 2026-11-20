@@ -95,10 +95,17 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
 
     // ---- Tracking grid ---------------------------------------------------------------------
 
-    public async Task<List<TutorRow>> GetRowsAsync(CancellationToken ct = default)
+    public async Task<List<TutorRow>> GetRowsAsync(CancellationToken ct = default) =>
+        await LoadRowsAsync(await CurrentSemesterIdAsync(ct), ct);
+
+    // Historical statistics read the same roster, with completion dates from the selected semester.
+    // Editing the roster still goes through the current-semester methods below.
+    public Task<List<TutorRow>> GetRowsForSemesterAsync(int semesterId, CancellationToken ct = default) =>
+        LoadRowsAsync(semesterId, ct);
+
+    private async Task<List<TutorRow>> LoadRowsAsync(int? semesterId, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var semesterId = await CurrentSemesterIdAsync(ct);
 
         var tutors = await db.Tutors.AsNoTracking()
             .OrderBy(t => t.LastName).ThenBy(t => t.FirstName)

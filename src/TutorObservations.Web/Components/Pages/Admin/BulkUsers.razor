@@ -4,9 +4,11 @@
 @using System.Security.Cryptography
 @using System.Text
 @using TutorObservations.Web.Data.Accounts
+@using TutorObservations.Web.Data.Administration
 @using TutorObservations.Web.Data.Mail
 
 @inject UserAccountService Accounts
+@inject UserAdministrationService Administration
 @inject EmailOutbox Outbox
 @inject TimeProvider Clock
 
@@ -28,6 +30,8 @@
 @* A second press while the first is posting would only add "already has an account" rows. The button is not
    disabled: a disabled submitter is not posted, and Bulk.Command would be lost.
    The handler sits on a wrapper because EditForm has its own OnSubmit parameter. *@
+@if (access is not null)
+{
 <div onsubmit="if (this.dataset.sent) return false; this.dataset.sent = '1';">
 <EditForm Model="Bulk" FormName="bulk-users" OnSubmit="HandleAsync" method="post">
     @if (preview is not null && checkedFingerprint is not null)
@@ -43,7 +47,7 @@
         <div class="col-md-3">
             <label for="Bulk.DefaultRole" class="form-label">Role when a line has none</label>
             <InputSelect id="Bulk.DefaultRole" @bind-Value="Bulk.DefaultRole" class="form-select">
-                @foreach (var role in Roles.All)
+                @foreach (var role in access.AssignableRoles)
                 {
                     <option value="@role">@Roles.DisplayName(role)</option>
                 }
@@ -61,7 +65,7 @@
         }
         <div class="col-md-auto">
             <button type="submit" name="Bulk.Command" value="preview" class="btn btn-outline-primary">Check</button>
-            @if (preview is { ReadyCount: > 0 })
+            @if (preview is { ReadyCount: > 0 } && checkedFingerprint is not null)
             {
                 <button type="submit" name="Bulk.Command" value="create" class="btn btn-primary ms-1">
                     @(preview.ReadyCount == 1 ? "Add 1 user" : $"Add {preview.ReadyCount} users")
@@ -72,6 +76,7 @@
     </div>
 </EditForm>
 </div>
+}
 
 @if (!Accounts.EmailOn)
 {
@@ -145,8 +150,14 @@
     private string? error;
     private string? checkedFingerprint;
     private bool emailRequested;
+    private UserAdminAccess? access;
 
-    protected override void OnInitialized() => Bulk ??= new();
+    protected override async Task OnInitializedAsync()
+    {
+        Bulk ??= new();
+        try { access = await Administration.GetAccessAsync(); }
+        catch (UserAdministrationException ex) { error = ex.Message; }
+    }
 
     // What Check looked at. Add runs only if the box still holds the same list and default role.
     // Browsers post line breaks as CRLF, so normalise before hashing. Delivery is not part of it.
@@ -158,6 +169,26 @@
 
     private async Task HandleAsync()
     {
+        try { access = await Administration.GetAccessAsync(); }
+        catch (UserAdministrationException ex) { error = ex.Message; access = null; return; }
+        if (!access.AssignableRoles.Contains(Bulk.DefaultRole))
+        {
+            error = "Choose an allowed default role. Only the Department Head can assign the Department Head role.";
+            checkedFingerprint = null;
+            return;
+        }
+        var candidate = await Accounts.PreviewBulkAsync(Bulk.Text, Bulk.DefaultRole);
+        if (candidate.Rows.Any(row => row.Ok && !access.AssignableRoles.Contains(row.Role)))
+        {
+            preview = candidate with
+            {
+                Rows = candidate.Rows.Select(row => row.Ok && !access.AssignableRoles.Contains(row.Role)
+                    ? row with { Problems = ["Only the Department Head can assign this role"] } : row).ToArray(),
+            };
+            error = "Remove the Department Head rows before adding this list. Only the Department Head can add those accounts.";
+            checkedFingerprint = null;
+            return;
+        }
         var fingerprint = Fingerprint(Bulk.DefaultRole, Bulk.Text);
         if (Bulk.Command == "create" && fingerprint == Bulk.Checked)
         {

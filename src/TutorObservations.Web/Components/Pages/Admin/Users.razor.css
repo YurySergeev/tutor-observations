@@ -1,0 +1,6 @@
+.role-form { min-width: 11rem; }
+.user-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: .3rem; white-space: nowrap; }
+.user-actions ::deep .user-delete-button { display: inline-flex; align-items: center; justify-content: center; min-width: 2rem; min-height: 2rem; }
+.user-delete-dialog { width: min(32rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; padding: 1.5rem; border: 1px solid #d4dae2; border-radius: .65rem; box-shadow: 0 1rem 3rem rgba(0,0,0,.22); }
+.user-delete-dialog::backdrop { background: rgba(0,0,0,.45); }
+.user-delete-dialog p { line-height: 1.5; margin-bottom: 0; }

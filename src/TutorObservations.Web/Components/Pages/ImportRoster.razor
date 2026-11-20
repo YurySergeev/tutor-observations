@@ -1,0 +1,176 @@
+@page "/import-roster"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = Roles.Admins)]
+@using Microsoft.AspNetCore.Authorization
+@using TutorObservations.Web.Data
+@using TutorObservations.Web.Data.Import
+@inject RosterCsvImporter Importer
+@inject ILogger<ImportRoster> Log
+
+<PageTitle>Import Roster · Tutoring Observation Platform</PageTitle>
+
+<h1>Import Roster</h1>
+<p class="text-muted" style="max-width:900px">
+    Upload a CSV to add tutors or update their names and New / Returning / PA status.
+    Match existing tutors by Kent username. Tutors missing from the file stay on the roster;
+    staff notes, appointments and observation history are kept.
+</p>
+<p class="text-muted" style="max-width:900px">
+    Use <strong>Last Name, First Name, Kent Username, Status</strong> columns.
+    Status must be <strong>New</strong>, <strong>Returning</strong> or <strong>PA</strong>.
+    You can also use a <strong>Name</strong> column as &ldquo;Last, First&rdquo; (in quotes)
+    or &ldquo;First Last&rdquo;; separate name columns work best for names with several parts.
+</p>
+<p><a href="templates/roster.csv" download data-enhance-nav="false">Download CSV template</a> <span class="text-muted small">&middot; Maximum 5 MB and 5,000 tutors. The file is read in memory and is not stored.</span></p>
+
+<div class="roster-upload">
+    <label class="visually-hidden" for="roster-file">Roster CSV</label>
+    <InputFile id="roster-file" OnChange="OnFileChosen" accept=".csv" disabled="@busy" class="file-pick" />
+</div>
+
+@if (message is not null)
+{
+    <div class="alert @(failed ? "alert-danger" : "alert-info") mt-3" role="status">@message</div>
+}
+@if (busy)
+{
+    <p class="text-muted mt-3" role="status">Working&hellip;</p>
+}
+
+@if (preview is not null)
+{
+    <RadzenCard class="mt-4">
+        <h2 class="h3">Preview</h2>
+        <div class="d-flex flex-wrap gap-4 mb-3" role="status">
+            <span><b>@preview.ToAdd</b> new</span>
+            <span><b>@preview.ToUpdate</b> changed</span>
+            <span><b>@preview.Unchanged</b> unchanged</span>
+            <span><b>@preview.Missing.Count</b> missing &mdash; kept</span>
+        </div>
+
+        @if (preview.Problems.Count > 0)
+        {
+            <div class="alert alert-danger" role="alert">
+                <p class="mb-2"><strong>Correct these problems and upload the CSV again.</strong> Nothing from this file can be imported yet.</p>
+                <ul class="mb-0 preview-list">
+                    @foreach (var problem in preview.Problems) { <li>@problem</li> }
+                </ul>
+            </div>
+        }
+
+        @if (preview.Changes.Count > 0)
+        {
+            <div class="table-responsive preview-table" tabindex="0" role="region" aria-label="Roster changes">
+                <table class="table table-striped align-middle mb-0">
+                    <thead><tr><th scope="col">Action</th><th scope="col">Kent username</th><th scope="col">Last name</th><th scope="col">First name</th><th scope="col">Status</th></tr></thead>
+                    <tbody>
+                        @foreach (var change in preview.Changes)
+                        {
+                            <tr>
+                                <td><span class="badge @ActionClass(change.Action)">@change.Action</span></td>
+                                <td>@change.Row.User</td>
+                                <td>@Changed(change.Before?.LastName, change.Row.LastName)</td>
+                                <td>@Changed(change.Before?.FirstName, change.Row.FirstName)</td>
+                                <td>@Changed(change.Before is null ? null : RosterCsvImporter.StatusLabel(change.Before.Status), RosterCsvImporter.StatusLabel(change.Row.Status))</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <p class="text-muted small mt-2">Changed fields show the saved value &rarr; the value from the CSV.</p>
+        }
+
+        @if (preview.Missing.Count > 0)
+        {
+            <details class="alert alert-secondary mt-3">
+                <summary><strong>@preview.Missing.Count</strong> saved @(preview.Missing.Count == 1 ? "tutor is" : "tutors are") missing from this CSV. They will be kept unchanged.</summary>
+                <ul class="mt-2 mb-0 preview-list">
+                    @foreach (var tutor in preview.Missing)
+                    {
+                        <li>@tutor.LastName, @tutor.FirstName <span class="text-muted">(@tutor.User)</span></li>
+                    }
+                </ul>
+            </details>
+        }
+
+        @if (preview.Problems.Count == 0 && !preview.CanApply)
+        {
+            <p class="text-muted mt-3">This file has no changes to apply.</p>
+        }
+        <div class="d-flex flex-wrap gap-2 mt-3">
+            <RadzenButton Text="Confirm import" ButtonStyle="ButtonStyle.Success" Disabled="@(busy || !preview.CanApply)" Click="Confirm" />
+            <button class="btn btn-outline-secondary" disabled="@busy" @onclick="Clear">Cancel preview</button>
+        </div>
+        <p class="text-muted mt-2 mb-0">Nothing is saved until you click Confirm import. No tutors will be deleted. Importing a PA status does not create a login or observer account.</p>
+    </RadzenCard>
+}
+
+@code {
+    private RosterImportPreview? preview;
+    private string? message;
+    private bool failed;
+    private bool busy;
+
+    private async Task OnFileChosen(InputFileChangeEventArgs e)
+    {
+        if (busy) return;
+        Clear();
+        if (!e.File.Name.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) || e.File.Size > RosterCsvImporter.MaxFileSize)
+        {
+            failed = true;
+            message = "Choose a CSV (.csv) file no larger than 5 MB.";
+            return;
+        }
+        busy = true;
+        try
+        {
+            await using var stream = e.File.OpenReadStream(RosterCsvImporter.MaxFileSize);
+            using var memory = new MemoryStream();
+            await stream.CopyToAsync(memory);
+            memory.Position = 0;
+            using var reader = new StreamReader(memory);
+            preview = await Importer.AnalyzeAsync(reader);
+        }
+        catch (Exception ex)
+        {
+            Log.LogWarning(ex, "Could not read roster CSV");
+            failed = true;
+            message = "Could not read the CSV. Check the file format and upload it again.";
+        }
+        finally { busy = false; }
+    }
+
+    private async Task Confirm()
+    {
+        if (busy || preview is null || !preview.CanApply) return;
+        busy = true;
+        message = null;
+        failed = false;
+        try
+        {
+            var result = await Importer.ApplyAsync(preview);
+            message = $"Imported: {result.Added} added, {result.Updated} updated, {result.Unchanged} unchanged. {result.Missing} missing {(result.Missing == 1 ? "tutor" : "tutors")} kept. Nothing was deleted.";
+            preview = null;
+        }
+        catch (RosterImportException ex)
+        {
+            failed = true;
+            message = ex.Message;
+            preview = null;
+        }
+        catch (Exception ex)
+        {
+            Log.LogError(ex, "Roster import could not be completed");
+            failed = true;
+            message = "The import could not be completed. Upload the CSV again to review the current roster.";
+            preview = null;
+        }
+        finally { busy = false; }
+    }
+
+    private void Clear() { preview = null; message = null; failed = false; }
+    private static string ActionClass(string action) => action switch { "Add" => "text-bg-success", "Update" => "text-bg-warning", _ => "text-bg-secondary" };
+    private static RenderFragment Changed(string? before, string after) => before is not null && before != after
+        ? @<text><span class="text-muted">@before</span> &rarr; @after</text>
+        : @<text>@after</text>;
+}

@@ -20,34 +20,42 @@ public static class ReportEndpoints
         group.MapGet("/tutor-progress.csv", async (
             HttpContext context,
             [FromServices] ReportService reports,
+            [FromQuery(Name = "semester")] int? semesterId,
             CancellationToken ct) =>
         {
-            var semester = await reports.CurrentSemesterNameAsync(ct);
+            var semester = await reports.GetSemesterAsync(semesterId, ct);
+            if (semester is null) return Results.NotFound("That semester could not be found.");
+
+            var rows = await reports.TutorProgressAsync(semester.SemesterId, ct);
 
             // FERPA data leaving the app: record who took it and when.
             logger.LogInformation("{User} exported the tutor progress report for {Semester}.",
-                context.User.Identity?.Name, semester);
+                context.User.Identity?.Name, semester.Name);
 
             return Results.File(
-                CsvWriter.Build(await reports.TutorProgressAsync(ct)),
+                CsvWriter.Build(rows),
                 "text/csv",
-                $"tutor-progress-{Slug(semester)}.csv");
+                $"tutor-progress-{Slug(semester.Name)}.csv");
         });
 
         group.MapGet("/observations.csv", async (
             HttpContext context,
             [FromServices] ReportService reports,
+            [FromQuery(Name = "semester")] int? semesterId,
             CancellationToken ct) =>
         {
-            var semester = await reports.CurrentSemesterNameAsync(ct);
+            var semester = await reports.GetSemesterAsync(semesterId, ct);
+            if (semester is null) return Results.NotFound("That semester could not be found.");
+
+            var rows = await reports.ObservationDetailAsync(semester.SemesterId, ct);
 
             logger.LogInformation("{User} exported the observation detail report for {Semester}.",
-                context.User.Identity?.Name, semester);
+                context.User.Identity?.Name, semester.Name);
 
             return Results.File(
-                CsvWriter.Build(await reports.ObservationDetailAsync(ct)),
+                CsvWriter.Build(rows),
                 "text/csv",
-                $"observations-{Slug(semester)}.csv");
+                $"observations-{Slug(semester.Name)}.csv");
         });
 
         return endpoints;
