@@ -97,6 +97,17 @@ public sealed class UserAdministrationService(UserManager<ApplicationUser> users
                 $"Made a one-time password link for {user.Email}", EntityType: "User", EntityId: user.Id));
         });
 
+    // The outbox uses its own DbContext, so authorize and finish the Identity transaction before
+    // queueing. This applies the same Head-account protection as copied password links.
+    public Task<ApplicationUser> GetEmailRecipientAsync(string userId) =>
+        ExecuteAsync(AuditActions.UserEmailQueued, userId, async access =>
+        {
+            var (user, _) = await TargetAsync(access, userId);
+            if (user.LockoutEnd is { } end && end > DateTimeOffset.UtcNow.AddYears(50))
+                throw new UserAdministrationException($"Enable {user.Email} before emailing them a password link.");
+            return (user, (AuditRecord?)null);
+        });
+
     private async Task<(ApplicationUser User, IList<string> Roles)> TargetAsync(UserAdminAccess access, string id)
     {
         var user = await users.FindByIdAsync(id) ?? throw new UserAdministrationException("User not found. Refresh the list.");

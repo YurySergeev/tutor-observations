@@ -49,7 +49,7 @@ public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory
     public async Task<ImportPreview> AnalyzeAsync(TextReader reader)
     {
         var p = new ImportPreview();
-        var table = ParseCsv(reader);
+        var table = CsvText.Parse(reader);
         if (table.Count < 2)
         {
             p.Problems.Add("The file has no data rows.");
@@ -260,42 +260,4 @@ public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory
         + (string.IsNullOrWhiteSpace(s.Course) ? "" : $", {s.Course}")
         + (string.IsNullOrWhiteSpace(s.Location) ? "" : $", {s.Location}")
         + $" ({s.ExternalKey})";
-
-    // Small CSV reader: handles quoted fields, commas inside quotes, and Windows line endings.
-    private static List<string[]> ParseCsv(TextReader reader)
-    {
-        var rows = new List<string[]>();
-        var row = new List<string>();
-        var sb = new StringBuilder();
-        var inQuotes = false;
-        int ch;
-        while ((ch = reader.Read()) != -1)
-        {
-            var c = (char)ch;
-            if (inQuotes)
-            {
-                if (c == '"')
-                {
-                    if (reader.Peek() == '"') { sb.Append('"'); reader.Read(); }
-                    else inQuotes = false;
-                }
-                else sb.Append(c);
-            }
-            else if (c == '"') inQuotes = true;
-            else if (c == ',') { row.Add(sb.ToString()); sb.Clear(); }
-            else if (c == '\r') { }
-            else if (c == '\n')
-            {
-                row.Add(sb.ToString()); sb.Clear();
-                rows.Add(row.ToArray()); row.Clear();
-            }
-            else sb.Append(c);
-        }
-        if (sb.Length > 0 || row.Count > 0)
-        {
-            row.Add(sb.ToString());
-            rows.Add(row.ToArray());
-        }
-        return rows;
-    }
 }

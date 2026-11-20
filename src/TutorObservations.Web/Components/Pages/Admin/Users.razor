@@ -1,26 +1,40 @@
 @page "/admin/users"
 @attribute [Authorize(Roles = Roles.Admins)]
 @using System.ComponentModel.DataAnnotations
-@using System.Text
 @using Microsoft.AspNetCore.Identity
-@using Microsoft.AspNetCore.WebUtilities
 @using Microsoft.EntityFrameworkCore
 @using TutorObservations.Web.Data.Administration
+@using TutorObservations.Web.Data.Accounts
+@using TutorObservations.Web.Data.Mail
 @inject UserManager<ApplicationUser> UserManager
 @inject UserAdministrationService Administration
 @inject NavigationManager NavigationManager
-@inject IConfiguration Configuration
+@inject UserAccountService Accounts
+@inject EmailOutbox Outbox
+@inject TimeProvider Clock
 @inject ILogger<Users> Log
 
 <PageTitle>Users · Tutoring Observation Platform</PageTitle>
-<h1>Users</h1>
-<p class="text-secondary">Only people listed here can sign in. Add a user, then send them the one-time link so they can set their own password.</p>
+<div class="d-flex justify-content-between align-items-start gap-3">
+    <h1>Users</h1>
+    @if (access is not null) { <a href="admin/users/bulk" class="btn btn-outline-primary">Add several users</a> }
+</div>
+<p class="text-secondary">
+    Only people listed here can sign in.
+    @(Accounts.EmailOn
+        ? "Add a user and they get a one-time link to set their own password, by email or copied from this page."
+        : "Add a user, then copy the one-time link from this page and send it to them so they can set their own password.")
+</p>
 @if (!string.IsNullOrEmpty(errorMessage)) { <div class="alert alert-danger" role="alert">@errorMessage</div> }
 @if (!string.IsNullOrEmpty(statusMessage)) { <div class="alert alert-success" role="status">@statusMessage</div> }
+@if (backlog is { Pending: > 0 })
+{
+    <div class="alert alert-warning" role="status">@backlog.Describe(Clock.LocalTimeZone)</div>
+}
 @if (passwordLink is not null)
 {
     <div class="alert alert-info">
-        <p class="mb-2">Send this link to <strong>@passwordLinkFor</strong>. They open it, enter their email and choose a password. It works once and expires in @PasswordLinkExpiry.</p>
+        <p class="mb-2">Send this link to <strong>@passwordLinkFor</strong>. They open it, enter their email and choose a password. It works once and expires in @Accounts.LinkExpiry.</p>
         <input class="form-control" readonly value="@passwordLink" aria-label="Password link" onclick="this.select()" />
     </div>
 }
@@ -34,24 +48,34 @@
             <InputText id="NewUser.DisplayName" @bind-Value="NewUser.DisplayName" class="form-control" />
             <ValidationMessage For="() => NewUser.DisplayName" class="text-danger" />
         </div>
-        <div class="col-md-4">
+        <div class="@(Accounts.EmailOn ? "col-md-3" : "col-md-4")">
             <label for="NewUser.Email" class="form-label">Kent email</label>
             <InputText id="NewUser.Email" @bind-Value="NewUser.Email" class="form-control" autocomplete="off" />
             <ValidationMessage For="() => NewUser.Email" class="text-danger" />
         </div>
-        <div class="col-md-3">
+        <div class="@(Accounts.EmailOn ? "col-md-2" : "col-md-3")">
             <label for="NewUser.Role" class="form-label">Role</label>
             <InputSelect id="NewUser.Role" @bind-Value="NewUser.Role" class="form-select">
                 @foreach (var role in access.AssignableRoles) { <option value="@role">@Roles.DisplayName(role)</option> }
             </InputSelect>
         </div>
+        @if (Accounts.EmailOn)
+        {
+            <div class="col-md-2">
+                <label for="NewUser.Delivery" class="form-label">Password link</label>
+                <InputSelect id="NewUser.Delivery" @bind-Value="NewUser.Delivery" class="form-select">
+                    <option value="@LinkDelivery.Email">Email it</option>
+                    <option value="@LinkDelivery.Copy">Show it here</option>
+                </InputSelect>
+            </div>
+        }
         <div class="col-md-2"><button type="submit" class="btn btn-primary w-100">Add user</button></div>
     </EditForm>
 
     <h2 class="h4">All users</h2>
     <div class="table-responsive">
         <table class="table table-sm align-middle user-table">
-            <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Role <span class="text-secondary small fw-normal">(auto-saves)</span></th><th scope="col">Status</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+            <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Role <span class="text-secondary small fw-normal">(auto-saves)</span></th><th scope="col">Status</th>@if (Accounts.EmailOn) { <th scope="col">Last email</th> }<th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
             <tbody>
                 @foreach (var row in rows)
                 {
@@ -79,13 +103,39 @@
                             else if (!row.HasPassword) { <span class="badge text-bg-warning">Invited</span> }
                             else { <span class="badge text-bg-success">Active</span> }
                         </td>
+                        @if (Accounts.EmailOn)
+                        {
+                            <td>
+                                @if (emails.TryGetValue(row.Id, out var mail))
+                                {
+                                    switch (mail.Status)
+                                    {
+                                        case OutboxEmailStatus.Pending:
+                                            <span class="badge text-bg-info">Waiting to send</span>
+                                            break;
+                                        case OutboxEmailStatus.Sent:
+                                            <span class="badge text-bg-light border">Sent @(mail.SentAt is { } sent ? TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(sent, DateTimeKind.Utc), Clock.LocalTimeZone).ToString("MMM d, h:mm tt") : "")</span>
+                                            break;
+                                        default:
+                                            <span class="badge text-bg-danger" title="@mail.LastError">Failed</span>
+                                            <span class="visually-hidden">: @mail.LastError</span>
+                                            break;
+                                    }
+                                }
+                            </td>
+                        }
                         <td class="text-end">
                             @if (canManage)
                             {
                                 <div class="user-actions">
                                     <form method="post" @formname="@($"actions-{row.Id}")" @onsubmit="@(() => HandleRowActionAsync(row.Id))" class="user-actions">
                                         <AntiforgeryToken />
-                                        <button type="submit" name="RowAction.Command" value="link" class="btn btn-sm btn-outline-primary">New password link</button>
+                                        @if (Accounts.EmailOn && !row.Disabled)
+                                        {
+                                            var emailLabel = row.HasPassword ? "Email password link" : "Email invitation";
+                                            <button type="submit" name="RowAction.Command" value="email" class="btn btn-sm btn-outline-primary" aria-label="@($"{emailLabel} to {row.Email}")">@emailLabel</button>
+                                        }
+                                        <button type="submit" name="RowAction.Command" value="link" class="btn btn-sm btn-outline-secondary" aria-label="@($"Show password link for {row.Email}")">Show password link</button>
                                         @if (!isSelf)
                                         {
                                             <button type="submit" name="RowAction.Command" value="@(row.Disabled ? "enable" : "disable")" class="btn btn-sm @(row.Disabled ? "btn-outline-success" : "btn-outline-danger")">@(row.Disabled ? "Enable" : "Disable")</button>
@@ -123,8 +173,9 @@
     [SupplyParameterFromForm(FormName = "delete-user")] private DeleteUserModel DeleteUser { get; set; } = default!;
     private UserAdminAccess? access;
     private List<UserRow> rows = [];
+    private Dictionary<string, OutboxEmail> emails = [];
+    private OutboxBacklog? backlog;
     private string? statusMessage, errorMessage, passwordLink, passwordLinkFor;
-    private string PasswordLinkExpiry => Configuration.GetValue("Identity:PasswordLinkDays", 3) switch { 1 => "1 day", var days => $"{days} days" };
 
     protected override async Task OnInitializedAsync()
     {
@@ -136,9 +187,26 @@
     private Task AddUserAsync() => RunAsync(async () =>
     {
         var user = await Administration.CreateAsync(NewUser.DisplayName, NewUser.Email, NewUser.Role);
-        statusMessage = $"Added {user.DisplayName} as {Roles.DisplayName(NewUser.Role)}.";
+        var byEmail = Accounts.EmailOn && NewUser.Delivery == LinkDelivery.Email;
+        var queued = false;
+        if (byEmail)
+        {
+            try { queued = await Accounts.QueueEmailAsync(user, OutboxEmailKind.Invitation); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.LogWarning("Could not queue the invitation email ({ExceptionType})", ex.GetType().Name);
+            }
+        }
+        if (queued)
+            statusMessage = $"Added {user.DisplayName} as {Roles.DisplayName(NewUser.Role)} and queued their invitation email.";
+        else
+        {
+            await CreatePasswordLinkAsync(user.Id);
+            statusMessage = byEmail
+                ? $"Added {user.DisplayName} as {Roles.DisplayName(NewUser.Role)}. The invitation email could not be queued, so send this link by hand."
+                : $"Added {user.DisplayName} as {Roles.DisplayName(NewUser.Role)}.";
+        }
         NewUser = new();
-        await CreatePasswordLinkAsync(user.Id);
     });
 
     private Task ChangeRoleAsync(string id) => RunAsync(async () =>
@@ -157,6 +225,7 @@
     {
         switch (RowAction.Command)
         {
+            case "email": await QueueEmailAsync(id); break;
             case "link": await CreatePasswordLinkAsync(id); break;
             case "disable": await Administration.SetDisabledAsync(id, true); statusMessage = "User disabled."; break;
             case "enable": await Administration.SetDisabledAsync(id, false); statusMessage = "User enabled."; break;
@@ -177,10 +246,29 @@
     private async Task CreatePasswordLinkAsync(string id)
     {
         var link = await Administration.CreatePasswordLinkAsync(id);
-        var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(link.Token));
-        passwordLink = NavigationManager.GetUriWithQueryParameters(NavigationManager.ToAbsoluteUri("Account/ResetPassword").AbsoluteUri,
-            new Dictionary<string, object?> { ["code"] = code });
+        passwordLink = PasswordLink.Build(new Uri(NavigationManager.BaseUri), link.Token);
         passwordLinkFor = link.Email;
+    }
+
+    private async Task QueueEmailAsync(string id)
+    {
+        var user = await Administration.GetEmailRecipientAsync(id);
+        var kind = user.PasswordHash is null ? OutboxEmailKind.Invitation : OutboxEmailKind.PasswordLink;
+        var what = kind == OutboxEmailKind.Invitation ? "an invitation email" : "a password link email";
+        try
+        {
+            statusMessage = await Accounts.QueueEmailAsync(user, kind)
+                ? $"Queued {what} to {user.Email}."
+                : $"An email to {user.Email} is already waiting to be sent.";
+        }
+        catch (InvalidOperationException) when (!Accounts.EmailOn)
+        {
+            errorMessage = "Email is off. Use Show password link instead.";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            errorMessage = "Could not queue the email. Try again, or use Show password link.";
+        }
     }
 
     private async Task LoadUsersAsync()
@@ -191,6 +279,11 @@
             result.Add(new(user.Id, string.IsNullOrEmpty(user.DisplayName) ? user.Email ?? "" : user.DisplayName,
                 user.Email ?? "", await UserManager.GetRolesAsync(user), user.LockoutEnd is { } end && end > DateTimeOffset.UtcNow.AddYears(50), user.PasswordHash is not null));
         rows = result;
+        if (Accounts.EmailOn)
+        {
+            emails = await Outbox.LatestByUserAsync();
+            backlog = await Outbox.BacklogAsync();
+        }
     }
 
     private sealed record UserRow(string Id, string DisplayName, string Email, IList<string> RoleNames, bool Disabled, bool HasPassword);
@@ -199,6 +292,7 @@
         [Required, MaxLength(100)] public string DisplayName { get; set; } = "";
         [Required, EmailAddress] public string Email { get; set; } = "";
         public string Role { get; set; } = Roles.ProgramAssistant;
+        public string Delivery { get; set; } = LinkDelivery.Email;
     }
     private sealed class RowActionModel { public string? Command { get; set; } }
     private sealed class RoleChangeModel { public string? Role { get; set; } }

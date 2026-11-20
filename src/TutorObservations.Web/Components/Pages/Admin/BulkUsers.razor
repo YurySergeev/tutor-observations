@@ -1,0 +1,228 @@
+@page "/admin/users/bulk"
+@attribute [Authorize(Roles = Roles.Admins)]
+
+@using System.Security.Cryptography
+@using System.Text
+@using TutorObservations.Web.Data.Accounts
+@using TutorObservations.Web.Data.Administration
+@using TutorObservations.Web.Data.Mail
+
+@inject UserAccountService Accounts
+@inject UserAdministrationService Administration
+@inject EmailOutbox Outbox
+@inject TimeProvider Clock
+
+<PageTitle>Add several users · Tutoring Observation Platform</PageTitle>
+
+<p><a href="admin/users">&larr; Users</a></p>
+<h1>Add several users</h1>
+<p class="text-secondary" style="max-width:900px">
+    One person per line: <strong>Name, Email, Role</strong>. Copy the three columns from Excel and paste them here,
+    or type them with commas. Role is PA, GA or Dept Head (or the full name); leave it out to use the default below.
+    A header row is skipped. Press <strong>Check</strong> first: nothing is created until you press <strong>Add</strong>.
+</p>
+
+@if (!string.IsNullOrEmpty(error))
+{
+    <div class="alert alert-danger" role="alert">@error</div>
+}
+
+@* A second press while the first is posting would only add "already has an account" rows. The button is not
+   disabled: a disabled submitter is not posted, and Bulk.Command would be lost.
+   The handler sits on a wrapper because EditForm has its own OnSubmit parameter. *@
+@if (access is not null)
+{
+<div onsubmit="if (this.dataset.sent) return false; this.dataset.sent = '1';">
+<EditForm Model="Bulk" FormName="bulk-users" OnSubmit="HandleAsync" method="post">
+    @if (preview is not null && checkedFingerprint is not null)
+    {
+        <input type="hidden" name="Bulk.Checked" value="@checkedFingerprint" />
+    }
+    <div class="mb-3">
+        <label for="Bulk.Text" class="form-label">People</label>
+        <InputTextArea id="Bulk.Text" @bind-Value="Bulk.Text" class="form-control font-monospace" rows="10"
+                       placeholder="Jordan Lee, jlee12@kent.edu, PA&#10;Sam Ortiz, sortiz3@kent.edu, GA" />
+    </div>
+    <div class="row g-2 align-items-end mb-3">
+        <div class="col-md-3">
+            <label for="Bulk.DefaultRole" class="form-label">Role when a line has none</label>
+            <InputSelect id="Bulk.DefaultRole" @bind-Value="Bulk.DefaultRole" class="form-select">
+                @foreach (var role in access.AssignableRoles)
+                {
+                    <option value="@role">@Roles.DisplayName(role)</option>
+                }
+            </InputSelect>
+        </div>
+        @if (Accounts.EmailOn)
+        {
+            <div class="col-md-4">
+                <label for="Bulk.Delivery" class="form-label">Password links</label>
+                <InputSelect id="Bulk.Delivery" @bind-Value="Bulk.Delivery" class="form-select">
+                    <option value="@LinkDelivery.Email">Email each person their link</option>
+                    <option value="@LinkDelivery.Copy">Don't send yet (use the Users page later)</option>
+                </InputSelect>
+            </div>
+        }
+        <div class="col-md-auto">
+            <button type="submit" name="Bulk.Command" value="preview" class="btn btn-outline-primary">Check</button>
+            @if (preview is { ReadyCount: > 0 } && checkedFingerprint is not null)
+            {
+                <button type="submit" name="Bulk.Command" value="create" class="btn btn-primary ms-1">
+                    @(preview.ReadyCount == 1 ? "Add 1 user" : $"Add {preview.ReadyCount} users")
+                </button>
+                <div class="form-text">Adding many people can take a minute: keep this page open.</div>
+            }
+        </div>
+    </div>
+</EditForm>
+</div>
+}
+
+@if (!Accounts.EmailOn)
+{
+    <p class="text-secondary">Email is off on this site: give each new person a link from the Users page.</p>
+}
+
+@if (preview is { Rows.Count: > 0 })
+{
+    @if (Accounts.EmailOn && Bulk.Delivery == LinkDelivery.Email && preview.ReadyCount > Accounts.EmailsPerHour)
+    {
+        <div class="alert alert-warning mt-4" role="status">
+            Invitations go out at most @Accounts.EmailsPerHour an hour, and only while someone is using the site, so
+            @preview.ReadyCount invitations can take several hours or longer. To reach everyone today, choose
+            &ldquo;Don't send yet&rdquo; and send links from the Users page.
+        </div>
+    }
+    <h2 class="h5 mt-4">@preview.ReadyCount of @preview.Rows.Count ready</h2>
+    <table class="table table-sm align-middle">
+        <thead><tr><th>Line</th><th>Name</th><th>Email</th><th>Role</th><th>Status</th></tr></thead>
+        <tbody>
+            @foreach (var row in preview.Rows)
+            {
+                <tr class="@(row.Ok ? "" : "table-warning")">
+                    <td>@row.Line</td>
+                    <td>@row.DisplayName</td>
+                    <td>@row.Email</td>
+                    <td>@(row.Role.Length > 0 ? Roles.DisplayName(row.Role) : "")</td>
+                    <td>@(row.Ok ? "Ready" : string.Join("; ", row.Problems))</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@if (result is { Outcomes.Count: > 0 })
+{
+    <div class="alert @(result.CreatedCount > 0 ? "alert-success" : "alert-warning") mt-4" role="status">
+        @($"Added {result.CreatedCount} of {result.Outcomes.Count}.")
+        @if (result.CreatedCount == 0 && result.Outcomes.All(o => o.Error == "Already has an account"))
+        {
+            <span>Everyone in this list already has an account. If you pressed Add twice or refreshed the page, the first press added them: see the Users page.</span>
+        }
+    </div>
+    @if (backlog is { Pending: > 0 })
+    {
+        <div class="alert alert-warning" role="status">@backlog.Describe(Clock.LocalTimeZone)</div>
+    }
+    <table class="table table-sm align-middle">
+        <thead><tr><th>Line</th><th>Name</th><th>Email</th><th>Status</th></tr></thead>
+        <tbody>
+            @foreach (var outcome in result.Outcomes)
+            {
+                <tr class="@(outcome.Created ? "" : "table-warning")">
+                    <td>@outcome.Row.Line</td>
+                    <td>@outcome.Row.DisplayName</td>
+                    <td>@outcome.Row.Email</td>
+                    <td>@(outcome.Created ? (outcome.Emailed ? "Added, invitation queued" : emailRequested ? "Added, but the invitation could not be queued: send it from the Users page" : "Added, no email sent") : $"Skipped: {outcome.Error}")</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    [SupplyParameterFromForm(FormName = "bulk-users")]
+    private BulkModel Bulk { get; set; } = default!;
+
+    private BulkPreview? preview;
+    private BulkResult? result;
+    private OutboxBacklog? backlog;
+    private string? error;
+    private string? checkedFingerprint;
+    private bool emailRequested;
+    private UserAdminAccess? access;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Bulk ??= new();
+        try { access = await Administration.GetAccessAsync(); }
+        catch (UserAdministrationException ex) { error = ex.Message; }
+    }
+
+    // What Check looked at. Add runs only if the box still holds the same list and default role.
+    // Browsers post line breaks as CRLF, so normalise before hashing. Delivery is not part of it.
+    private static string Fingerprint(string? defaultRole, string? text)
+    {
+        var body = (defaultRole ?? "") + "\n" + (text ?? "").Replace("\r\n", "\n");
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(body)));
+    }
+
+    private async Task HandleAsync()
+    {
+        try { access = await Administration.GetAccessAsync(); }
+        catch (UserAdministrationException ex) { error = ex.Message; access = null; return; }
+        if (!access.AssignableRoles.Contains(Bulk.DefaultRole))
+        {
+            error = "Choose an allowed default role. Only the Department Head can assign the Department Head role.";
+            checkedFingerprint = null;
+            return;
+        }
+        var candidate = await Accounts.PreviewBulkAsync(Bulk.Text, Bulk.DefaultRole);
+        if (candidate.Rows.Any(row => row.Ok && !access.AssignableRoles.Contains(row.Role)))
+        {
+            preview = candidate with
+            {
+                Rows = candidate.Rows.Select(row => row.Ok && !access.AssignableRoles.Contains(row.Role)
+                    ? row with { Problems = ["Only the Department Head can assign this role"] } : row).ToArray(),
+            };
+            error = "Remove the Department Head rows before adding this list. Only the Department Head can add those accounts.";
+            checkedFingerprint = null;
+            return;
+        }
+        var fingerprint = Fingerprint(Bulk.DefaultRole, Bulk.Text);
+        if (Bulk.Command == "create" && fingerprint == Bulk.Checked)
+        {
+            emailRequested = Accounts.EmailOn && Bulk.Delivery == LinkDelivery.Email;
+            result = await Accounts.CreateBulkAsync(Bulk.Text, Bulk.DefaultRole, emailRequested);
+            error = result.Error;
+            backlog = emailRequested && result.CreatedCount > 0 ? await Outbox.BacklogAsync() : null;
+            if (result.Error is null)
+            {
+                // Keep the role and delivery choices for the next list.
+                Bulk.Text = "";
+                Bulk.Checked = null;
+            }
+            return;
+        }
+
+        preview = await Accounts.PreviewBulkAsync(Bulk.Text, Bulk.DefaultRole);
+        error = preview.Error;
+        if (error is null)
+        {
+            checkedFingerprint = fingerprint;
+            if (Bulk.Command == "create")
+            {
+                error = "The list changed after you pressed Check. Look over the rows below, then press Add.";
+            }
+        }
+    }
+
+    private sealed class BulkModel
+    {
+        public string Text { get; set; } = "";
+        public string DefaultRole { get; set; } = Roles.ProgramAssistant;
+        public string Delivery { get; set; } = LinkDelivery.Email;
+        public string? Command { get; set; }
+        public string? Checked { get; set; }
+    }
+}

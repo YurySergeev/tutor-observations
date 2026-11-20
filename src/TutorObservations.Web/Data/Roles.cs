@@ -19,4 +19,18 @@ public static class Roles
         DepartmentHead => "Department Head",
         _ => role,
     };
+
+    // Accepts the code or the name as people write it: "PA", "Program Assistant", "Dept. Head" ...
+    public static bool TryParse(string? text, out string role)
+    {
+        var key = new string((text ?? "").Where(char.IsLetter).ToArray()).ToUpperInvariant();
+        role = key switch
+        {
+            "PA" or "PROGRAMASSISTANT" or "PROGRAMASST" => ProgramAssistant,
+            "GA" or "GRADUATEASSISTANT" or "GRADASSISTANT" or "GRADUATEASST" or "GRADASST" => GraduateAssistant,
+            "DEPTHEAD" or "DEPARTMENTHEAD" => DepartmentHead,
+            _ => "",
+        };
+        return role.Length > 0;
+    }
 }
