@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Logging;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -35,6 +36,9 @@ internal sealed class IdentityTestHost : IDisposable
         MaxAttempts = 3,
     };
 
+    // Emails whose account creation throws, to test a failure part-way through a bulk add.
+    public HashSet<string> FailCreateFor { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     public IdentityTestHost(bool emailOn = true)
     {
         connection.Open();
@@ -51,6 +55,10 @@ internal sealed class IdentityTestHost : IDisposable
             .AddRoles<IdentityRole>()
             .AddEntityFrameworkStores<ApplicationDbContext>()
             .AddDefaultTokenProviders();
+
+        // Replaces the UserManager registered above with one that can be told to fail.
+        s.AddSingleton(FailCreateFor);
+        s.AddScoped<UserManager<ApplicationUser>, FailingUserManager>();
 
         s.Configure<DataProtectionTokenProviderOptions>(o => o.TokenLifespan = TimeSpan.FromDays(3)); // as Program.cs
         s.AddSingleton<TimeProvider>(Clock);
@@ -83,6 +91,8 @@ internal sealed class IdentityTestHost : IDisposable
         return fresh.ServiceProvider.GetRequiredService<T>();
     }
 
+    public DbContextOptions<ApplicationDbContext> DbOptions => services.GetRequiredService<DbContextOptions<ApplicationDbContext>>();
+
     public IDbContextFactory<ApplicationDbContext> Factory => services.GetRequiredService<IDbContextFactory<ApplicationDbContext>>();
 
     public UserManager<ApplicationUser> Users => usersScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
@@ -113,4 +123,26 @@ internal sealed class IdentityTestHost : IDisposable
         services.Dispose();
         connection.Dispose();
     }
+}
+
+// Test-only: throws from CreateAsync for the emails in the host's FailCreateFor set, as a database
+// failure would.
+internal sealed class FailingUserManager(
+    IUserStore<ApplicationUser> store,
+    IOptions<IdentityOptions> options,
+    IPasswordHasher<ApplicationUser> hasher,
+    IEnumerable<IUserValidator<ApplicationUser>> userValidators,
+    IEnumerable<IPasswordValidator<ApplicationUser>> passwordValidators,
+    ILookupNormalizer normalizer,
+    IdentityErrorDescriber errors,
+    IServiceProvider serviceProvider,
+    ILogger<UserManager<ApplicationUser>> logger,
+    HashSet<string> failFor)
+    : UserManager<ApplicationUser>(store, options, hasher, userValidators, passwordValidators, normalizer, errors,
+        serviceProvider, logger)
+{
+    public override Task<IdentityResult> CreateAsync(ApplicationUser user) =>
+        failFor.Contains(user.Email ?? "")
+            ? throw new InvalidOperationException("simulated database failure for " + user.Email)
+            : base.CreateAsync(user);
 }

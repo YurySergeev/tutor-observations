@@ -13,6 +13,19 @@ public sealed record CreateAccountResult(ApplicationUser? User, string? Error, b
     public bool Succeeded => User is not null;
 }
 
+public sealed record BulkPreview(IReadOnlyList<BulkRow> Rows, string? Error)
+{
+    public int ReadyCount => Rows.Count(r => r.Ok);
+}
+
+// Emailed: an invitation email was queued for this account.
+public sealed record BulkOutcome(BulkRow Row, bool Created, string? Error, bool Emailed = false);
+
+public sealed record BulkResult(IReadOnlyList<BulkOutcome> Outcomes, string? Error)
+{
+    public int CreatedCount => Outcomes.Count(o => o.Created);
+}
+
 // How a new user gets their first password link (the form value on the Users pages).
 public static class LinkDelivery
 {
@@ -28,11 +41,15 @@ public sealed class UserAccountService(
     AccountAudit accountAudit,
     EmailOutbox outbox,
     IOptions<DataProtectionTokenProviderOptions> tokenOptions,
+    IOptions<EmailOptions> emailOptions,
     ILogger<UserAccountService> logger)
 {
     private const int MaxNameLength = 100; // ApplicationUser.DisplayName [MaxLength(100)]
 
     public bool EmailOn => outbox.On;
+
+    // The most invitations that go out in an hour (the sending limit).
+    public int EmailsPerHour => emailOptions.Value.MaxPerHour;
 
     public string LinkExpiry => PasswordLink.ExpiryText(tokenOptions.Value.TokenLifespan);
 
@@ -96,6 +113,73 @@ public sealed class UserAccountService(
             }
         }
         return new CreateAccountResult(user, null, queued);
+    }
+
+    // What CreateBulkAsync would do with this text. Changes nothing.
+    public async Task<BulkPreview> PreviewBulkAsync(string? text, string defaultRole)
+    {
+        // The email becomes the user name, so check it against what Identity will accept.
+        var parsed = BulkAccountParser.Parse(text, defaultRole, users.Options.User.AllowedUserNameCharacters);
+        if (parsed.Error is not null)
+        {
+            return new BulkPreview([], parsed.Error);
+        }
+
+        var rows = new List<BulkRow>(parsed.Rows.Count);
+        foreach (var row in parsed.Rows)
+        {
+            rows.Add(row.Ok && await users.FindByEmailAsync(row.Email) is not null
+                ? row with { Problems = ["Already has an account"] }
+                : row);
+        }
+        return new BulkPreview(rows, null);
+    }
+
+    // Checks the text again (it may have changed since the preview), then adds every ready row and
+    // skips the rest. Each account is its own save, so people already added stay added if a later one
+    // fails. An unexpected exception stops the run (see below) and the result says where.
+    public async Task<BulkResult> CreateBulkAsync(string? text, string defaultRole, bool emailInvitations)
+    {
+        var preview = await PreviewBulkAsync(text, defaultRole);
+        if (preview.Error is not null)
+        {
+            return new BulkResult([], preview.Error);
+        }
+
+        var outcomes = new List<BulkOutcome>(preview.Rows.Count);
+        string? stopped = null;
+        foreach (var row in preview.Rows)
+        {
+            if (stopped is not null)
+            {
+                outcomes.Add(new BulkOutcome(row, false, "Not tried"));
+                continue;
+            }
+            if (!row.Ok)
+            {
+                outcomes.Add(new BulkOutcome(row, false, string.Join("; ", row.Problems)));
+                continue;
+            }
+
+            try
+            {
+                var created = await CreateAsync(new NewAccount(row.DisplayName, row.Email, row.Role), emailInvitations);
+                outcomes.Add(new BulkOutcome(row, created.Succeeded, created.Error, created.InvitationQueued));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Type name only: the message may contain the email. After a failed save the user stays tracked
+                // in Identity's scoped DbContext, so later saves would fail too: stop here.
+                logger.LogWarning("Bulk add stopped at line {Line} ({ExceptionType})", row.Line, ex.GetType().Name);
+                outcomes.Add(new BulkOutcome(row, false, "Could not add (database error)"));
+                stopped = row.Line.ToString();
+            }
+        }
+
+        var added = outcomes.Count(o => o.Created);
+        await accountAudit.UsersAddedInBulkAsync(added, outcomes.Count - added);
+        return new BulkResult(outcomes, stopped is null ? null
+            : $"Stopped at line {stopped} after adding {added}. Paste the same list again and press Check: people already added will be skipped.");
     }
 
     // Returns false when the user already has an email waiting, so nothing new was queued.

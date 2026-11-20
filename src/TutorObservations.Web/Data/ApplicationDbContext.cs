@@ -125,6 +125,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             // The sender takes the oldest due email, and counts the last hour's attempts.
             e.HasIndex(x => new { x.Status, x.NextAttemptAt });
             e.HasIndex(x => x.LastAttemptAt);
+            // At most one waiting email per user, even when two requests queue at once.
+            e.HasIndex(x => x.UserId).IsUnique().HasFilter("[Status] = 'Pending'").HasDatabaseName("IX_OutboxEmails_UserId_OnePending");
         });
     }
 }

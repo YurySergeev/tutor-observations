@@ -33,7 +33,7 @@ public sealed record OutboxBacklog(int Pending, int PerHour, DateTime? LastExpec
     {
         var waiting = Pending == 1 ? "1 email is waiting to be sent." : $"{Pending} emails are waiting to be sent.";
         var when = LastExpectedAt is { } last
-            ? $" At most {PerHour} go out an hour, so the last should go at about {TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(last, DateTimeKind.Utc), zone):h:mm tt}."
+            ? $" At most {PerHour} go out an hour: if the site stays in use, the last should go at about {TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(last, DateTimeKind.Utc), zone):h:mm tt}."
             : "";
         return waiting + when + " Emails only go out while the site is running; it starts again whenever someone opens it.";
     }
@@ -51,7 +51,9 @@ public sealed class EmailOutbox(
     public bool On => feature.On;
 
     // Returns false, and queues nothing, when the user already has an email waiting: both kinds
-    // deliver a set-password link, so a second one would only be a duplicate.
+    // deliver a set-password link, so a second one would only be a duplicate. The check below
+    // catches the usual case; the database's one-pending-email-per-user index catches two requests
+    // that both pass it at once, and the loser of that race returns false too.
     public async Task<bool> QueueAsync(ApplicationUser user, OutboxEmailKind kind, CancellationToken ct = default)
     {
         if (!On)
@@ -62,7 +64,7 @@ public sealed class EmailOutbox(
         var now = clock.GetUtcNow().UtcDateTime;
         var actor = await currentUser.GetAsync();
         await using var db = await factory.CreateDbContextAsync(ct);
-        if (await db.OutboxEmails.AnyAsync(e => e.UserId == user.Id && e.Status == OutboxEmailStatus.Pending, ct))
+        if (await HasPendingAsync(db, user.Id, ct))
         {
             return false;
         }
@@ -76,10 +78,28 @@ public sealed class EmailOutbox(
             CreatedAt = now,
             NextAttemptAt = now,
         });
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // The failed row is still tracked by db, so look again through a fresh context. If the
+            // other request's email is there, it already woke the sender; otherwise it was
+            // something else, and the caller should hear about it.
+            await using var fresh = await factory.CreateDbContextAsync(ct);
+            if (await HasPendingAsync(fresh, user.Id, ct))
+            {
+                return false;
+            }
+            throw;
+        }
         signal.Wake();
         return true;
     }
+
+    private static Task<bool> HasPendingAsync(ApplicationDbContext db, string userId, CancellationToken ct) =>
+        db.OutboxEmails.AsNoTracking().AnyAsync(e => e.UserId == userId && e.Status == OutboxEmailStatus.Pending, ct);
 
     // The newest email for each account, for the Users page. The table stays small (a few per
     // account), so this reads it whole rather than asking SQL for a per-group newest row.

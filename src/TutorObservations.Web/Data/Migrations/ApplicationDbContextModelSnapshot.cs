@@ -441,7 +441,10 @@ namespace TutorObservations.Web.Migrations
 
                     b.HasIndex("LastAttemptAt");
 
-                    b.HasIndex("UserId");
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_OutboxEmails_UserId_OnePending")
+                        .HasFilter("[Status] = 'Pending'");
 
                     b.HasIndex("Status", "NextAttemptAt");
 

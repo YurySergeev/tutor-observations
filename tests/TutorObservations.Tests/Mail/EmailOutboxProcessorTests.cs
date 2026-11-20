@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
 using TutorObservations.Tests.Accounts;
@@ -274,6 +275,99 @@ public class EmailOutboxProcessorTests : IDisposable
         Assert.False(await Outbox.QueueAsync(pat, OutboxEmailKind.PasswordLink));
 
         Assert.Equal(OutboxEmailKind.Invitation, Assert.Single(host.Outbox()).Kind);
+    }
+
+    [Fact]
+    public async Task The_database_itself_refuses_a_second_pending_email_for_one_user()
+    {
+        var pat = await host.AddUserAsync("pat@kent.edu");
+        await using var db = host.Factory.CreateDbContext();
+        db.OutboxEmails.Add(WaitingEmail(pat));
+        db.OutboxEmails.Add(WaitingEmail(pat));
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task A_pending_email_does_not_block_an_email_that_has_been_sent()
+    {
+        var pat = await host.AddUserAsync("pat@kent.edu");
+        await using var db = host.Factory.CreateDbContext();
+        var sent = WaitingEmail(pat);
+        sent.Status = OutboxEmailStatus.Sent;
+        db.OutboxEmails.AddRange(sent, WaitingEmail(pat), WaitingEmail(await host.AddUserAsync("pa2@kent.edu")));
+
+        await db.SaveChangesAsync();
+
+        Assert.Equal(3, host.Outbox().Count);
+    }
+
+    // Two requests race: the other one's email lands between this one's check and its save.
+    [Fact]
+    public async Task Losing_the_race_to_queue_returns_false_and_does_not_wake_the_sender()
+    {
+        var pat = await host.AddUserAsync("pat@kent.edu");
+        var racing = new RacingFactory(host.DbOptions, () => WaitingEmail(pat), host.Factory);
+        var signal = new OutboxSignal();
+        var outbox = new EmailOutbox(racing, host.Clock, signal, new EmailFeature(true), host.CurrentUser, Microsoft.Extensions.Options.Options.Create(host.Email));
+
+        Assert.False(await outbox.QueueAsync(pat, OutboxEmailKind.PasswordLink));
+
+        Assert.Equal(1, racing.Raced);
+        Assert.Equal(OutboxEmailKind.Invitation, Assert.Single(host.Outbox()).Kind);
+        Assert.False(await signal.WaitAsync(TimeSpan.Zero, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_failed_save_that_is_not_a_duplicate_is_not_hidden()
+    {
+        var pat = await host.AddUserAsync("pat@kent.edu");
+        var racing = new RacingFactory(host.DbOptions, () => throw new DbUpdateException("boom"), host.Factory);
+        var outbox = new EmailOutbox(racing, host.Clock, new OutboxSignal(), new EmailFeature(true), host.CurrentUser, Microsoft.Extensions.Options.Options.Create(host.Email));
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => outbox.QueueAsync(pat, OutboxEmailKind.PasswordLink));
+    }
+
+    private OutboxEmail WaitingEmail(ApplicationUser user) => new()
+    {
+        Kind = OutboxEmailKind.Invitation,
+        Status = OutboxEmailStatus.Pending,
+        UserId = user.Id,
+        ToAddress = user.Email ?? "",
+        RequestedBy = "ga@example.com",
+        CreatedAt = Now,
+        NextAttemptAt = Now,
+    };
+
+    // Hands out contexts that, just before saving, run what another request would have done in the
+    // meantime: save a competing row through a separate context (or throw, for a different failure).
+    private sealed class RacingFactory(
+        DbContextOptions<ApplicationDbContext> options,
+        Func<OutboxEmail> competing,
+        IDbContextFactory<ApplicationDbContext> real) : IDbContextFactory<ApplicationDbContext>
+    {
+        public int Raced { get; private set; }
+
+        public ApplicationDbContext CreateDbContext() => new RacingContext(options, this);
+
+        public void Race()
+        {
+            Raced++;
+            var row = competing();
+            using var other = real.CreateDbContext();
+            other.OutboxEmails.Add(row);
+            other.SaveChanges();
+        }
+    }
+
+    private sealed class RacingContext(DbContextOptions<ApplicationDbContext> options, RacingFactory factory)
+        : ApplicationDbContext(options)
+    {
+        public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            factory.Race();
+            return base.SaveChangesAsync(cancellationToken);
+        }
     }
 
     [Fact]
