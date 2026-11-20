@@ -20,7 +20,7 @@ Department Head can sign in.
 | Import Appointments | GA, Dept Head | Upload the Navigate CSV; preview, then apply. |
 | Reports | GA, Dept Head | Two CSV downloads: tutor progress and observation detail. |
 | Semesters | GA, Dept Head | Add or edit semesters; start a new one. |
-| Users | GA, Dept Head | Add accounts, lock or unlock them, make one-time password links. |
+| Users | GA, Dept Head | Add accounts one at a time or by pasting a list; email the one-time password link or copy it; lock or unlock. |
 | Activity | GA, Dept Head | The audit log: who did what and when. |
 
 ## How it is put together
@@ -33,6 +33,8 @@ src/TutorObservations.Web/
   Data/Scheduling/       claiming and cancelling, SchedulingRules, SessionPriority, availability
   Data/Statistics/       every number on the Statistics page
   Data/Audit/            the audit log
+  Data/Accounts/         adding accounts, one or many, and the one-time password link
+  Data/Mail/             the email outbox, its background sender and the email templates
   Data/Import/           the workbook importer (command line)
   Data/Reports/          CSV downloads
 tests/TutorObservations.Tests/     xUnit; SQLite in memory, no SQL Server needed
@@ -55,6 +57,10 @@ The things worth knowing before changing anything:
 - **Audit log.** Every data change, sign-in, failed sign-in, download and refused attempt is written to
   `AuditEntries` with who, when and what changed, in the same save as the change. Passwords, password
   links and the written feedback on forms are never recorded. Entries cannot be edited or deleted.
+- **Email goes through an outbox.** Adding a user queues "invite this account" in `OutboxEmails`; a
+  background sender makes the one-time link when it sends (so no link is ever stored) and spaces sends
+  within the email service's limits. It only runs while the site is awake, and never polls the database
+  while idle. With `Email:Provider` empty, email is off and the Users page shows links to copy instead.
 - **Roles are checked where the work is done**, not only by hiding a button. Roles: `PA`, `GA`,
   `DeptHead`.
 - **Interactive pages use `IDbContextFactory`**, and all time comes from `TimeProvider`.
@@ -104,7 +110,9 @@ docker compose down                                    # stop the database, keep
 docker compose down -v                                 # stop it and delete the data
 ```
 
-Add more users on the **Users** page. There is no email service: copy the one-time link from the page.
+Add more users on the **Users** page, or paste a list on **Users → Add several users**. Locally, emails
+are not sent: `Email:Provider=Log` in `appsettings.Development.json` writes each one, link included, to
+the console.
 
 ## Changing the database
 
@@ -254,6 +262,61 @@ migration needs no manual step. `min-replicas 0` means the app costs nothing whe
 request after a pause is slow. `max-replicas 1` because Blazor Server keeps each user's session in one
 process. `TZ` sets the app's local time. `/healthz` deliberately does not touch the database, so health
 probes do not keep the free database awake.
+
+### Email (Azure Communication Services)
+
+Without these settings the site works as before: email is off, the log says
+`Email is off (Email:Provider is not set)`, and admins copy password links from the Users page.
+To send invitation and password-link emails, run these once, in the same window as the setup above:
+
+```powershell
+# 1. An Email Communication Service with the free Azure-managed domain, and a Communication Service linked to it
+az provider register --namespace Microsoft.Communication --wait
+az extension add --name communication --upgrade --only-show-errors
+$ECS = "ecs-tutorobs-<suffix>"   # globally unique
+$ACS = "acs-tutorobs-<suffix>"   # globally unique
+az communication email create -n $ECS -g $RG --location Global --data-location "United States" -o table
+az communication email domain create --domain-name AzureManagedDomain --email-service-name $ECS -g $RG `
+  --location Global --domain-management AzureManaged -o table
+az communication create -n $ACS -g $RG --location Global --data-location "United States" -o table
+$DOMAINID = az communication email domain show --domain-name AzureManagedDomain --email-service-name $ECS -g $RG --query id -o tsv
+az communication update -n $ACS -g $RG --linked-domains $DOMAINID -o none
+
+# 2. The sender address and the connection string (kept in this window only)
+$FROMDOMAIN = az communication email domain show --domain-name AzureManagedDomain --email-service-name $ECS -g $RG --query mailFromSenderDomain -o tsv
+$FROM = "DoNotReply@$FROMDOMAIN"
+$ACSCONN = az communication list-key -n $ACS -g $RG --query primaryConnectionString -o tsv
+
+# 3. Optional: one test email (or Portal > the Communication Service > Email > Try Email)
+az communication email send --connection-string $ACSCONN --sender $FROM `
+  --to "<you>@kent.edu" --subject "Tutoring Observation Platform test" --text "If you can read this, email works."
+
+# 4. Turn email on. The connection string is a Container App secret, never an env var value.
+$FQDN = az containerapp show -n $APP -g $RG --query properties.configuration.ingress.fqdn -o tsv
+az containerapp secret set -n $APP -g $RG --secrets "acs-conn=$ACSCONN"
+az containerapp update -n $APP -g $RG --set-env-vars `
+  "Email__Provider=Acs" `
+  "Email__AcsConnectionString=secretref:acs-conn" `
+  "Email__FromAddress=$FROM" `
+  "Email__AppBaseUrl=https://$FQDN/" -o none
+az containerapp logs show -n $APP -g $RG --follow --tail 50
+# Expect: a new revision starts with no "Email is off:" lines.
+```
+
+To turn email off again: `--remove-env-vars Email__Provider`. If a setting is wrong (a bad connection string,
+a missing address), the site still starts: the log says `Email is off: <what is wrong>` and admins copy links.
+
+**Limits.** The Azure-managed domain sends at most 5 emails a minute and 10 an hour, and that cannot be
+raised. The app spaces sends to fit (`Email__MaxPerMinute` / `Email__MaxPerHour`, defaults 5 and 10), so
+adding 30 people queues 30 invitations that go out over about three hours. Queued emails only go while the
+site is awake: with `min-replicas 0` the app stops a few minutes after the last visit, and carries on at the
+next one. The Users page shows how many are waiting. To reach people today, choose **Show it here** (or
+**Don't send yet** on Add several users) and send the links yourself.
+
+**Junk mail.** Mail from `azurecomm.net` can land in Junk or Quarantine at kent.edu. Check after the first
+test. A verified custom domain (a DNS change by whoever owns the domain) fixes that and raises the limits to
+30 a minute and 100 an hour: add the domain to the Email Communication Service, link it to `$ACS`, then set
+`Email__FromAddress`, `Email__MaxPerMinute=30` and `Email__MaxPerHour=100`.
 
 ### Loading the demo data into Azure
 

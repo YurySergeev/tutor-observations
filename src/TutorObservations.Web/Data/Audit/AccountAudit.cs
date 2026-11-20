@@ -64,6 +64,13 @@ public sealed class AccountAudit(AuditLog audit, UserManager<ApplicationUser> us
     public Task UserAdminRefusedAsync(string action, string summary) =>
         audit.RecordAsync(new AuditRecord(action, summary, AuditOutcome.Refused, "User"));
 
+    // One line for a bulk add, beside the user.create entry for each account it made.
+    public Task UsersAddedInBulkAsync(int added, int skipped) =>
+        audit.RecordAsync(new AuditRecord(AuditActions.UserBulkCreate,
+            $"Added {added} user{(added == 1 ? "" : "s")} in bulk" + (skipped > 0 ? $", skipped {skipped}" : ""),
+            added > 0 ? AuditOutcome.Succeeded : AuditOutcome.Refused,
+            "User", null, new { Added = added, Skipped = skipped }));
+
     private Task RecordAsync(string action, AuditActor actor, string reason) =>
         audit.RecordAsync(new AuditRecord(action, $"{Capitalise(reason)} ({actor.UserName})", AuditOutcome.Refused,
             "User", actor.UserId), actor);

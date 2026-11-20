@@ -2,22 +2,30 @@
 @attribute [Authorize(Roles = Roles.Admins)]
 
 @using System.ComponentModel.DataAnnotations
-@using System.Text
 @using Microsoft.AspNetCore.Identity
-@using Microsoft.AspNetCore.WebUtilities
 @using Microsoft.EntityFrameworkCore
+@using TutorObservations.Web.Data.Accounts
 @using TutorObservations.Web.Data.Audit
+@using TutorObservations.Web.Data.Mail
 
 @inject UserManager<ApplicationUser> UserManager
+@inject UserAccountService Accounts
+@inject EmailOutbox Outbox
+@inject TimeProvider Clock
 @inject AccountAudit AccountAudit
 @inject NavigationManager NavigationManager
-@inject IConfiguration Configuration
 
 <PageTitle>Users · Tutoring Observation Platform</PageTitle>
 
-<h1>Users</h1>
+<div class="d-flex justify-content-between align-items-start">
+    <h1>Users</h1>
+    <a href="admin/users/bulk" class="btn btn-outline-primary">Add several users</a>
+</div>
 <p class="text-secondary">
-    Only people listed here can sign in. Add a user, then send them the one-time link so they can set their own password.
+    Only people listed here can sign in.
+    @(Accounts.EmailOn
+        ? "Add a user and they get a one-time link to set their own password, by email or copied from this page."
+        : "Add a user, then copy the one-time link from this page and send it to them so they can set their own password.")
 </p>
 
 @if (!string.IsNullOrEmpty(errorMessage))
@@ -28,10 +36,14 @@
 {
     <div class="alert alert-success" role="status">@statusMessage</div>
 }
+@if (backlog is { Pending: > 0 })
+{
+    <div class="alert alert-warning" role="status">@backlog.Describe(Clock.LocalTimeZone)</div>
+}
 @if (passwordLink is not null)
 {
     <div class="alert alert-info">
-        <p class="mb-2">Send this link to <strong>@passwordLinkFor</strong>. They open it, enter their email and choose a password. It works once and expires in @PasswordLinkExpiry.</p>
+        <p class="mb-2">Send this link to <strong>@passwordLinkFor</strong>. They open it, enter their email and choose a password. It works once and expires in @Accounts.LinkExpiry.</p>
         <input class="form-control" readonly value="@passwordLink" aria-label="Password link" onclick="this.select()" />
     </div>
 }
@@ -44,12 +56,12 @@
         <InputText id="NewUser.DisplayName" @bind-Value="NewUser.DisplayName" class="form-control" />
         <ValidationMessage For="() => NewUser.DisplayName" class="text-danger" />
     </div>
-    <div class="col-md-4">
+    <div class="col-md-3">
         <label for="NewUser.Email" class="form-label">Kent email</label>
         <InputText id="NewUser.Email" @bind-Value="NewUser.Email" class="form-control" autocomplete="off" />
         <ValidationMessage For="() => NewUser.Email" class="text-danger" />
     </div>
-    <div class="col-md-3">
+    <div class="col-md-2">
         <label for="NewUser.Role" class="form-label">Role</label>
         <InputSelect id="NewUser.Role" @bind-Value="NewUser.Role" class="form-select">
             @foreach (var role in Roles.All)
@@ -58,6 +70,17 @@
             }
         </InputSelect>
     </div>
+    @if (Accounts.EmailOn)
+    {
+        <div class="col-md-2">
+            <label for="NewUser.Delivery" class="form-label">Password link</label>
+            @* A select, not a checkbox: an unticked box posts nothing, so a default of "on" could not be turned off. *@
+            <InputSelect id="NewUser.Delivery" @bind-Value="NewUser.Delivery" class="form-select">
+                <option value="@LinkDelivery.Email">Email it</option>
+                <option value="@LinkDelivery.Copy">Show it here</option>
+            </InputSelect>
+        </div>
+    }
     <div class="col-md-2">
         <button type="submit" class="btn btn-primary w-100">Add user</button>
     </div>
@@ -68,7 +91,7 @@
     <AntiforgeryToken />
     <table class="table table-sm align-middle">
         <thead>
-            <tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr>
+            <tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th>@if (Accounts.EmailOn) { <th>Last email</th> }<th></th></tr>
         </thead>
         <tbody>
             @foreach (var row in rows)
@@ -91,17 +114,44 @@
                             <span class="badge text-bg-success">Active</span>
                         }
                     </td>
+                    @if (Accounts.EmailOn)
+                    {
+                        <td>
+                            @if (emails.TryGetValue(row.Id, out var mail))
+                            {
+                                switch (mail.Status)
+                                {
+                                    case OutboxEmailStatus.Pending:
+                                        <span class="badge text-bg-info">Waiting to send</span>
+                                        break;
+                                    case OutboxEmailStatus.Sent:
+                                        <span class="badge text-bg-light border">Sent @(mail.SentAt is { } sent ? TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(sent, DateTimeKind.Utc), Clock.LocalTimeZone).ToString("MMM d, h:mm tt") : "")</span>
+                                        break;
+                                    default:
+                                        <span class="badge text-bg-danger" title="@mail.LastError">Failed</span>
+                                        <span class="visually-hidden">: @mail.LastError</span>
+                                        break;
+                                }
+                            }
+                        </td>
+                    }
                     <td class="text-end">
-                        <button type="submit" name="RowAction.Command" value="@($"link:{row.Id}")" class="btn btn-sm btn-outline-primary">New password link</button>
+                        @* The sender refuses disabled accounts, so the button is not offered for them. *@
+                        @if (Accounts.EmailOn && !row.Disabled)
+                        {
+                            var emailLabel = row.HasPassword ? "Email password link" : "Email invitation";
+                            <button type="submit" name="RowAction.Command" value="@($"email:{row.Id}")" class="btn btn-sm btn-outline-primary" aria-label="@($"{emailLabel} to {row.Email}")">@emailLabel</button>
+                        }
+                        <button type="submit" name="RowAction.Command" value="@($"link:{row.Id}")" class="btn btn-sm btn-outline-secondary ms-1" aria-label="@($"Show password link for {row.Email}")">Show password link</button>
                         @if (row.Id != currentUserId)
                         {
                             if (row.Disabled)
                             {
-                                <button type="submit" name="RowAction.Command" value="@($"enable:{row.Id}")" class="btn btn-sm btn-outline-success ms-1">Enable</button>
+                                <button type="submit" name="RowAction.Command" value="@($"enable:{row.Id}")" class="btn btn-sm btn-outline-success ms-1" aria-label="@($"Enable {row.Email}")">Enable</button>
                             }
                             else
                             {
-                                <button type="submit" name="RowAction.Command" value="@($"disable:{row.Id}")" class="btn btn-sm btn-outline-danger ms-1">Disable</button>
+                                <button type="submit" name="RowAction.Command" value="@($"disable:{row.Id}")" class="btn btn-sm btn-outline-danger ms-1" aria-label="@($"Disable {row.Email}")">Disable</button>
                             }
                         }
                     </td>
@@ -122,18 +172,13 @@
     private RowActionModel RowAction { get; set; } = default!;
 
     private List<UserRow> rows = [];
+    private Dictionary<string, OutboxEmail> emails = [];
+    private OutboxBacklog? backlog;
     private string? currentUserId;
     private string? statusMessage;
     private string? errorMessage;
     private string? passwordLink;
     private string? passwordLinkFor;
-
-    // Same setting Program.cs gives the token provider, so the page never promises a different lifetime.
-    private string PasswordLinkExpiry => Configuration.GetValue("Identity:PasswordLinkDays", 3) switch
-    {
-        1 => "1 day",
-        var days => $"{days} days",
-    };
 
     protected override async Task OnInitializedAsync()
     {
@@ -145,37 +190,26 @@
 
     private async Task AddUserAsync()
     {
-        var email = NewUser.Email.Trim();
-        if (!Roles.All.Contains(NewUser.Role))
+        var byEmail = Accounts.EmailOn && NewUser.Delivery == LinkDelivery.Email;
+        var result = await Accounts.CreateAsync(new NewAccount(NewUser.DisplayName, NewUser.Email, NewUser.Role), byEmail);
+        if (result.User is not { } user)
         {
-            errorMessage = "Choose a valid role.";
-            await AccountAudit.UserAdminRefusedAsync(AuditActions.UserCreate, $"{email}: {errorMessage}");
+            errorMessage = result.Error;
             return;
         }
 
-        var user = new ApplicationUser
+        if (result.InvitationQueued)
         {
-            UserName = email,
-            Email = email,
-            EmailConfirmed = true,
-            DisplayName = NewUser.DisplayName.Trim(),
-        };
-
-        // No password yet: the user sets it with the one-time link.
-        var created = await UserManager.CreateAsync(user);
-        if (!created.Succeeded)
-        {
-            errorMessage = string.Join(" ", created.Errors.Select(e => e.Description));
-            await AccountAudit.UserAdminRefusedAsync(AuditActions.UserCreate, $"{email}: {errorMessage}");
-            return;
+            statusMessage = $"Added {user.DisplayName} as {Roles.DisplayName(NewUser.Role)} and queued their invitation email.";
         }
-
-        await UserManager.AddToRoleAsync(user, NewUser.Role);
-        await AccountAudit.UserAdminAsync(AuditActions.UserCreate, user,
-            $"Added {user.DisplayName} ({email}) as {Roles.DisplayName(NewUser.Role)}",
-            details: new { Email = email, Role = NewUser.Role });
-        await CreatePasswordLinkAsync(user);
-        statusMessage = $"Added {user.DisplayName} as {Roles.DisplayName(NewUser.Role)}.";
+        else
+        {
+            // Copy chosen, or the email could not be queued: show the link to send by hand.
+            await ShowLinkAsync(user);
+            statusMessage = byEmail
+                ? $"Added {user.DisplayName} as {Roles.DisplayName(NewUser.Role)}. The invitation email could not be queued, so send this link by hand."
+                : $"Added {user.DisplayName} as {Roles.DisplayName(NewUser.Role)}.";
+        }
         NewUser = new();
         await LoadUsersAsync();
     }
@@ -191,8 +225,16 @@
 
         switch (parts[0])
         {
+            case "email" when Accounts.EmailOn && IsDisabled(user):
+                errorMessage = $"Enable {user.Email} before emailing them a password link.";
+                break;
+
+            case "email" when Accounts.EmailOn:
+                await QueueEmailAsync(user);
+                break;
+
             case "link":
-                await CreatePasswordLinkAsync(user);
+                await ShowLinkAsync(user);
                 break;
 
             case "disable" when user.Id != currentUserId:
@@ -223,18 +265,31 @@
         await LoadUsersAsync();
     }
 
-    private async Task CreatePasswordLinkAsync(ApplicationUser user)
+    // Someone who never set a password gets the invitation again, not "set a new password".
+    private async Task QueueEmailAsync(ApplicationUser user)
     {
-        var code = await UserManager.GeneratePasswordResetTokenAsync(user);
-        code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code));
-        passwordLink = NavigationManager.GetUriWithQueryParameters(
-            NavigationManager.ToAbsoluteUri("Account/ResetPassword").AbsoluteUri,
-            new Dictionary<string, object?> { ["code"] = code });
-        passwordLinkFor = user.Email;
+        var kind = user.PasswordHash is null ? OutboxEmailKind.Invitation : OutboxEmailKind.PasswordLink;
+        var what = kind == OutboxEmailKind.Invitation ? "an invitation email" : "a password link email";
+        try
+        {
+            statusMessage = await Accounts.QueueEmailAsync(user, kind)
+                ? $"Queued {what} to {user.Email}."
+                : $"An email to {user.Email} is already waiting to be sent.";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            errorMessage = "Could not queue the email. Try again, or use Show password link.";
+        }
+    }
 
-        // That a link was made and for whom; the link itself is a password and is never stored.
-        await AccountAudit.UserAdminAsync(AuditActions.UserResetLink, user,
-            $"Made a one-time password link for {user.Email} (valid {PasswordLinkExpiry})");
+    // Disabled by an admin: locked until far in the future (a wrong-password lockout is short).
+    private static bool IsDisabled(ApplicationUser user) =>
+        user.LockoutEnd is { } end && end > DateTimeOffset.UtcNow.AddYears(50);
+
+    private async Task ShowLinkAsync(ApplicationUser user)
+    {
+        passwordLink = await Accounts.CreatePasswordLinkAsync(user, new Uri(NavigationManager.BaseUri));
+        passwordLinkFor = user.Email;
     }
 
     private async Task LoadUsersAsync()
@@ -248,10 +303,16 @@
                 string.IsNullOrEmpty(u.DisplayName) ? u.Email ?? "" : u.DisplayName,
                 u.Email ?? "",
                 await UserManager.GetRolesAsync(u),
-                u.LockoutEnd is { } end && end > DateTimeOffset.UtcNow.AddYears(50),
+                IsDisabled(u),
                 u.PasswordHash is not null));
         }
         rows = result;
+
+        if (Accounts.EmailOn)
+        {
+            emails = await Outbox.LatestByUserAsync();
+            backlog = await Outbox.BacklogAsync();
+        }
     }
 
     private sealed record UserRow(string Id, string DisplayName, string Email, IList<string> RoleNames, bool Disabled, bool HasPassword);
@@ -265,6 +326,8 @@
         public string Email { get; set; } = "";
 
         public string Role { get; set; } = Roles.ProgramAssistant;
+
+        public string Delivery { get; set; } = LinkDelivery.Email;
     }
 
     private sealed class RowActionModel
