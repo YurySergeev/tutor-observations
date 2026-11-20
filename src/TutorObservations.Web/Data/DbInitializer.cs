@@ -27,7 +27,20 @@ public static class DbInitializer
             try
             {
                 await db.Database.MigrateAsync();
+                
+                var defaultLocations = new[] { "Tri Towers", "Eastway" };
+
+                foreach (var name in defaultLocations)
+                {
+                    if (!await db.Locations.AnyAsync(l => l.Name == name))
+                    {
+                        db.Locations.Add(new Location { Name = name });
+                    }
+                }
+
+                await db.SaveChangesAsync();
             }
+            
             catch (SqlException ex)
             {
                 logger.LogCritical(ex,

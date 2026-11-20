@@ -5,8 +5,13 @@
 @rendermode InteractiveServer
 
 @using TutorObservations.Web.Data.Statistics
+@using TutorObservations.Web.Data.Analytics
 @using TutorObservations.Web.Data.Tracking
+@using TutorObservations.Web.Data
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
 @inject StatisticsService StatisticsData
+@inject TutorObservations.Web.Data.Analytics.AnalyticsService AnalyticsDataService
 @inject SemesterService Semesters
 @inject AuthenticationStateProvider AuthState
 @inject NavigationManager Navigation
@@ -111,6 +116,8 @@ else
             </div>
         </div>
     </div>
+
+    
 
     @if (tutors.Total > 0)
     {
@@ -363,10 +370,78 @@ else
                 </p>
             }
         </section>
+    
     }
+<div class="row g-4 mt-3 mb-4">
+        <div class="col-12">
+            <h2 class="h5">Completed Observations by Weekday</h2>
+            <p class="text-secondary">Select a weekday to see its hourly breakdown.</p>
+
+            <div class="mb-3" style="max-width: 250px;">
+                <label for="timePeriod" class="form-label">Appointment Time</label>
+                <select id="timePeriod" class="form-select"
+                        value="@selectedTimePeriod"
+                        @onchange="OnTimePeriodChanged">
+                    <option value="All">All Appointments</option>
+                    <option value="Day">Daytime (9 AM – 5 PM)</option>
+                    <option value="Night">Nighttime</option>
+                </select>
+            </div>
+
+            <div class="mb-3" style="max-width: 250px;">
+                <label for="locationFilter" class="form-label">Location</label>
+                <select id="locationFilter" class="form-select"
+                        value="@(selectedLocationId?.ToString() ?? "")"
+                        @onchange="OnLocationChanged">
+                    <option value="">All Locations</option>
+                    @foreach (var location in availableLocations)
+                    {
+                        <option value="@location.LocationId">@location.Name</option>
+                    }
+                </select>
+            </div>
+
+            <div class="card shadow-sm p-3">
+                @if (selectedDay is null)
+                {
+                    <RadzenChart Style="height: 400px;"
+                                SeriesClick="@OnWeekdayChartClick">
+                        <RadzenColumnSeries Data="@analytics?.WeekdayCounts"
+                                            CategoryProperty="Label"
+                                            ValueProperty="Count"
+                                            Title="Completed Observations" />
+                        <RadzenCategoryAxis Padding="20" />
+                        <RadzenValueAxis />
+                    </RadzenChart>
+                }
+                else
+                {
+                    <h3 class="h6">Completed Observations on @selectedDay</h3>
+                    <button class="btn btn-outline-secondary mb-3"
+                            @onclick="ShowWeekdayChart">
+                        Back to Weekdays
+                    </button>
+                    <RadzenChart Style="height: 400px;">
+                        <RadzenColumnSeries Data="@analytics?.HourlyCounts"
+                                            CategoryProperty="Label"
+                                            ValueProperty="Count"
+                                            Title="Completed Observations" />
+                        <RadzenCategoryAxis Padding="20" />
+                        <RadzenValueAxis />
+                    </RadzenChart>
+                }
+            </div>
+        </div>
+    </div>
+
 }
 
 @code {
+    private AnalyticsData? analytics;
+    private DayOfWeek? selectedDay;
+    private AnalyticsTimePeriod selectedTimePeriod = AnalyticsTimePeriod.All;
+    private List<Location> availableLocations = [];
+    private int? selectedLocationId;
     // The lookup lives in the address, so a filtered list can be shared and Back closes it.
     [SupplyParameterFromQuery(Name = "lookup")] public string? Lookup { get; set; }
     [SupplyParameterFromQuery(Name = "view")] public string? View { get; set; }
@@ -403,6 +478,26 @@ else
         isStaff = isAdmin || user.IsInRole(Roles.ProgramAssistant);
         semesterOptions = (await Semesters.AllAsync()).OrderByDescending(s => s.StartDate).ThenByDescending(s => s.SemesterId).ToList();
         currentSemesterId = (await Semesters.CurrentAsync())?.SemesterId;
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+
+        availableLocations = await db.Locations
+            .AsNoTracking()
+            .OrderBy(l => l.Name)
+            .ToListAsync();
+    }
+
+    private async Task OnLocationChanged(ChangeEventArgs args)
+    {
+        selectedLocationId = int.TryParse(args.Value?.ToString(), out var id)
+            ? id
+            : null;
+
+        analytics = await AnalyticsDataService.GetAnalyticsAsync(
+            semesterId: SemesterId ?? currentSemesterId,
+            locationId: selectedLocationId,
+            timePeriod: selectedTimePeriod,
+            selectedDay: selectedDay);
     }
 
     protected override async Task OnParametersSetAsync()
@@ -438,11 +533,57 @@ else
         var version = ++loadVersion;
         var selectedSemesterId = SemesterId;
         loaded = false;
-        var result = await StatisticsData.GetAsync(includeObservers: isAdmin, semesterId: selectedSemesterId);
+
+        var result = await StatisticsData.GetAsync(
+            includeObservers: isAdmin,
+            semesterId: selectedSemesterId);
+
+        var analyticsResult = await AnalyticsDataService.GetAnalyticsAsync(
+            semesterId: selectedSemesterId ?? currentSemesterId,
+            timePeriod: selectedTimePeriod,
+            selectedDay: selectedDay,
+            locationId: selectedLocationId);
+
         if (version != loadVersion) return;
+
         stats = result;
+        analytics = analyticsResult;
         loadedSemesterId = selectedSemesterId;
         loaded = true;
+    }
+
+    private async Task OnWeekdayChartClick(SeriesClickEventArgs args)
+    {
+        if (Enum.TryParse<DayOfWeek>(args.Category?.ToString(), out var day))
+        {
+            selectedDay = day;
+
+            analytics = await AnalyticsDataService.GetAnalyticsAsync(
+                semesterId: SemesterId ?? currentSemesterId,
+                timePeriod: selectedTimePeriod,
+                selectedDay: selectedDay,
+                locationId: selectedLocationId);
+        }
+    }
+
+    private void ShowWeekdayChart()
+    {
+        selectedDay = null;
+    }
+
+    private async Task OnTimePeriodChanged(ChangeEventArgs args)
+    {
+        if (Enum.TryParse<AnalyticsTimePeriod>(
+            args.Value?.ToString(), out var period))
+        {
+            selectedTimePeriod = period;
+
+            analytics = await AnalyticsDataService.GetAnalyticsAsync(
+                semesterId: SemesterId ?? currentSemesterId,
+                timePeriod: selectedTimePeriod,
+                selectedDay: selectedDay,
+                locationId: selectedLocationId);
+        }
     }
 
     private void ChangeSemester(ChangeEventArgs args)
