@@ -1,0 +1,48 @@
+.activity-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .75rem;
+    align-items: flex-end;
+    margin: 1rem 0 1.25rem;
+    padding: .75rem;
+    background: #f8f9fa;
+    border: 1px solid #dee2e6;
+    border-radius: 6px;
+}
+.activity-filters > div { min-width: 9rem; }
+.activity-filters .grow { flex: 1 1 14rem; }
+.activity-filters .buttons { display: flex; gap: .5rem; min-width: 0; }
+.activity-filters .form-label { font-size: .75rem; font-weight: 600; margin-bottom: .2rem; color: #495057; }
+
+.activity { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.activity th, .activity td { padding: .5rem .6rem; border-bottom: 1px solid #dee2e6; vertical-align: top; text-align: left; }
+.activity thead th { font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; color: #495057; background: #f1f3f5; }
+.activity tr.not-done td { background: #fffaf0; }
+
+.activity .when { white-space: nowrap; }
+.activity .when .time, .activity .who .role { display: block; font-size: .8rem; color: #495057; }
+.activity .who { overflow-wrap: anywhere; }
+.activity .what { min-width: 10rem; }
+
+/* Dark text on light fills: never white on amber. */
+.outcome { display: inline-block; margin-left: .35rem; padding: 0 .45rem; border-radius: 8px; font-size: .75rem; font-weight: 600; border: 1px solid; }
+.outcome.refused { background: #fff3cd; color: #664d03; border-color: #e6c35c; }
+.outcome.failed { background: #f8d7da; color: #842029; border-color: #e5a1a8; }
+
+.activity .more { font-size: .8rem; vertical-align: baseline; }
+.details { margin: .5rem 0 0; display: grid; gap: .2rem; font-size: .85rem; }
+.details > div { display: flex; flex-wrap: wrap; gap: .5rem; }
+.details dt { font-weight: 600; min-width: 7rem; color: #495057; }
+.details dd { margin: 0; overflow-wrap: anywhere; }
+.links { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: .4rem; font-size: .85rem; }
+
+/* Phone: one block per entry, each part labelled. */
+@media (max-width: 640px) {
+    .activity thead { display: none; }
+    .activity, .activity tbody, .activity tr, .activity td { display: block; width: 100%; }
+    .activity tr { border-bottom: 2px solid #adb5bd; padding: .4rem 0; }
+    .activity td { border: 0; padding: .2rem .25rem; }
+    .activity td::before { content: attr(data-label); display: block; font-size: .7rem; font-weight: 600; text-transform: uppercase; color: #495057; }
+    .activity .when .time { display: inline; margin-left: .4rem; }
+    .activity-filters > div { min-width: 100%; }
+}

@@ -56,7 +56,9 @@ public static class ImportCommand
         ImportResult result;
         try
         {
-            result = await new ObservationWorkbookImporter(factory).ImportAsync(parsed, options!, replace, dryRun);
+            // Recorded in the audit log as "command line": there is no signed-in user here.
+            var audit = new Audit.AuditLog(factory, services.GetRequiredService<TimeProvider>(), new Audit.CommandLineUser());
+            result = await new ObservationWorkbookImporter(factory, audit).ImportAsync(parsed, options!, replace, dryRun);
         }
         catch (ImportBlockedException ex)
         {

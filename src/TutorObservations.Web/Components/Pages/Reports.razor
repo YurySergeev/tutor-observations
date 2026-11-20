@@ -1,0 +1,127 @@
+@page "/reports"
+@attribute [Authorize(Roles = Roles.Admins)]
+@rendermode InteractiveServer
+
+@using Microsoft.AspNetCore.Authorization
+@using TutorObservations.Web.Data
+@inject SemesterService Semesters
+@inject NavigationManager Navigation
+
+<PageTitle>Reports · Tutoring Observation Platform</PageTitle>
+
+<h1>Reports</h1>
+
+@if (semesterOptions.Count > 0)
+{
+    <div class="mb-3" style="max-width:22rem">
+        <label class="form-label" for="reports-semester">Semester</label>
+        <select id="reports-semester" class="form-select" value="@(SemesterId ?? currentSemesterId)" @onchange="ChangeSemester">
+            @if (semester is null && SemesterId is not null)
+            {
+                <option value="@SemesterId" disabled>Semester not found</option>
+            }
+            @foreach (var option in semesterOptions)
+            {
+                <option value="@option.SemesterId">@option.Name@(option.SemesterId == currentSemesterId ? " (current)" : "")</option>
+            }
+        </select>
+    </div>
+}
+
+@if (!loaded)
+{
+    <p><em>Loading&hellip;</em></p>
+}
+else if (semester is null)
+{
+    <p class="text-secondary" role="status">
+        @(SemesterId is not null
+            ? "That semester could not be found. Choose another semester above."
+            : "There is no semester yet, so there is nothing to download.")
+    </p>
+}
+else
+{
+    <p class="text-secondary" style="max-width:62ch" role="status">
+        Download the semester as a spreadsheet. Both files open in Excel.
+        They cover <strong>@semester.Name</strong>.
+    </p>
+
+    @if (semester.SemesterId != currentSemesterId)
+    {
+        <p class="text-secondary small" style="max-width:62ch">
+            Observation dates and counts are for @semester.Name. Tutor progress uses the current roster,
+            tutor statuses and staff notes; historical roster snapshots are not stored.
+        </p>
+    }
+
+    <div class="row g-3 mt-1" style="max-width:62rem">
+
+        <div class="col-md-6">
+            <div class="card h-100">
+                <div class="card-body d-flex flex-column">
+                    <h2 class="h6 card-title">Tutor progress</h2>
+                    <p class="card-text small flex-grow-1">
+                        One row per tutor: name, Kent username, whether they are new or returning, the
+                        dates of their two observations, how many are complete, and staff notes. This is
+                        the answer to &ldquo;who finished and who did not&rdquo;.
+                    </p>
+                    <a class="btn btn-primary" href="@($"/reports/tutor-progress.csv?semester={semester.SemesterId}")" download data-enhance-nav="false"
+                       aria-label="@($"Download tutor progress for {semester.Name} as CSV")">Download CSV</a>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-6">
+            <div class="card h-100">
+                <div class="card-body d-flex flex-column">
+                    <h2 class="h6 card-title">Observation detail</h2>
+                    <p class="card-text small flex-grow-1">
+                        One row per observation: tutor, observer, date and time, location, status, which
+                        number it was, and whether the post-observation meeting happened. Use this to
+                        audit a semester or count no-shows.
+                    </p>
+                    <a class="btn btn-primary" href="@($"/reports/observations.csv?semester={semester.SemesterId}")" download data-enhance-nav="false"
+                       aria-label="@($"Download observation detail for {semester.Name} as CSV")">Download CSV</a>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <div class="alert alert-secondary mt-4" style="max-width:62rem">
+        <p class="mb-1">
+            <strong>These files contain student information.</strong> Keep them on university-managed
+            storage rather than a personal device, and delete your copy when you are finished with it.
+        </p>
+        <p class="mb-0 small">
+            Written feedback from observation forms is deliberately left out. Every download is recorded
+            in the application log.
+        </p>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "semester")] public int? SemesterId { get; set; }
+
+    private List<Semester> semesterOptions = [];
+    private int? currentSemesterId;
+    private Semester? semester;
+    private bool loaded;
+
+    protected override async Task OnInitializedAsync()
+    {
+        semesterOptions = (await Semesters.AllAsync()).OrderByDescending(s => s.StartDate).ThenByDescending(s => s.SemesterId).ToList();
+        currentSemesterId = (await Semesters.CurrentAsync())?.SemesterId;
+        loaded = true;
+    }
+
+    protected override void OnParametersSet() =>
+        semester = semesterOptions.FirstOrDefault(s => s.SemesterId == (SemesterId ?? currentSemesterId));
+
+    private void ChangeSemester(ChangeEventArgs args)
+    {
+        if (!int.TryParse(args.Value?.ToString(), out var selected)) return;
+        Navigation.NavigateTo(selected == currentSemesterId ? "reports" : $"reports?semester={selected}");
+    }
+}

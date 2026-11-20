@@ -1,7 +1,247 @@
-﻿@page "/"
+@page "/"
+@using TutorObservations.Web.Data
+@using TutorObservations.Web.Components.MyDay
 
-<PageTitle>Home</PageTitle>
+<PageTitle>Tutoring Observation Platform</PageTitle>
 
-<h1>Hello, world!</h1>
+<h1>Tutoring Observation Platform</h1>
 
-Welcome to your new app.
+<AuthorizeView>
+    <p class="text-secondary mb-3">
+        Signed in as <strong>@context.User.Identity?.Name</strong>
+        &middot; <span class="badge text-bg-secondary">@RoleLabel(context.User)</span>
+    </p>
+</AuthorizeView>
+
+<p class="lead" style="max-width:62ch">
+    The Tutoring Observation Platform replaces the spreadsheet the Academic Success Center has used to plan and
+    record tutor observations. It holds the tutor roster, the appointments imported from Navigate,
+    and every observation in one place &mdash; so you can see who still needs observing and claim a
+    session without anyone editing a shared file.
+</p>
+
+<AuthorizeView Roles="@Roles.Staff">
+    <a class="btn btn-primary" href="observe-now">Observe now</a>
+</AuthorizeView>
+
+@* GAs and the Dept Head observe too, so everyone gets their own day; admins also get the semester. *@
+<AuthorizeView Roles="@Roles.Admins" Context="adminView">
+    <MyDayAdmin />
+</AuthorizeView>
+<AuthorizeView Roles="@Roles.Staff" Context="staffView">
+    <MyDayStaff />
+</AuthorizeView>
+
+<h2 class="h4 mt-5">What you can do here</h2>
+
+<div class="row g-3 mt-1">
+
+    <AuthorizeView Roles="@Roles.Staff">
+    <div class="col-md-6">
+        <div class="card h-100 position-relative">
+            <div class="card-body">
+                <h3 class="h6 card-title">
+                    <a class="stretched-link" href="observe-now">Observe Now</a>
+                </h3>
+                <span class="badge text-bg-light mb-2">Program Assistants and above</span>
+                <p class="card-text small mb-0">
+                    Log an observation of any tutor right now, without claiming an appointment first.
+                    Pick the tutor and the form opens dated now. Tutors can have more than two
+                    observations; they are numbered in the order they are completed.
+                </p>
+            </div>
+        </div>
+    </div>
+    </AuthorizeView>
+
+    <div class="col-md-6">
+        <div class="card h-100 position-relative">
+            <div class="card-body">
+                <h3 class="h6 card-title">
+                    <a class="stretched-link" href="statistics">Statistics</a>
+                </h3>
+                <span class="badge text-bg-light mb-2">Everyone</span>
+                <p class="card-text small mb-0">
+                    How the semester is going: how many tutors have both observations, one, or none,
+                    what happened to every observation, and whether the pace is enough to finish.
+                    <strong>Look up an observation</strong> finds a tutor by name or by what they
+                    still need, with the dates of their two observations and their form.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <AuthorizeView Roles="@Roles.Staff">
+    <div class="col-md-6">
+        <div class="card h-100 position-relative">
+            <div class="card-body">
+                <h3 class="h6 card-title">
+                    <a class="stretched-link" href="calendar">Observation Calendar</a>
+                </h3>
+                <span class="badge text-bg-light mb-2">Program Assistants and above</span>
+                <p class="card-text small mb-0">
+                    A month view with two settings. <em>Scheduled observations</em> shows what is
+                    booked and what is finished. <em>Available to schedule</em> shows imported
+                    appointments you could still claim, and lets you claim one.
+                </p>
+            </div>
+        </div>
+    </div>
+    </AuthorizeView>
+
+    <AuthorizeView Roles="@Roles.Staff">
+    <div class="col-md-6">
+        <div class="card h-100 position-relative">
+            <div class="card-body">
+                <h3 class="h6 card-title">
+                    <a class="stretched-link" href="observe">Find a Session</a>
+                </h3>
+                <span class="badge text-bg-light mb-2">Program Assistants and above</span>
+                <p class="card-text small mb-0">
+                    A week-by-week list of appointments free to observe. Claim one here, then manage
+                    it on My Schedule.
+                </p>
+            </div>
+        </div>
+    </div>
+    </AuthorizeView>
+
+    <AuthorizeView Roles="@Roles.Staff">
+    <div class="col-md-6">
+        <div class="card h-100 position-relative">
+            <div class="card-body">
+                <h3 class="h6 card-title">
+                    <a class="stretched-link" href="my-schedule">My Schedule</a>
+                </h3>
+                <span class="badge text-bg-light mb-2">Program Assistants and above</span>
+                <p class="card-text small mb-0">
+                    Everything you have claimed, with the next one at the top. Mark an observation
+                    completed or a no-show, or cancel it at any time. Your weekly free hours live
+                    here too.
+                </p>
+            </div>
+        </div>
+    </div>
+    </AuthorizeView>
+
+    <div class="col-md-6">
+        <div class="card h-100">
+            <div class="card-body">
+                <h3 class="h6 card-title">The observation form</h3>
+                <span class="badge text-bg-light mb-2">Everyone</span>
+                <p class="card-text small mb-0">
+                    Opened from a tutor's row on the tracking page. Records the session skills
+                    rubric, the tasks covered in the session, and the date of the post-observation
+                    meeting.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <AuthorizeView Roles="@Roles.Admins">
+    <div class="col-md-6">
+        <div class="card h-100 position-relative">
+            <div class="card-body">
+                <h3 class="h6 card-title">
+                    <a class="stretched-link" href="import">Import Appointments</a>
+                </h3>
+                <span class="badge text-bg-light mb-2">Graduate Assistants and the Department Head</span>
+                <p class="card-text small mb-0">
+                    Upload the appointment report exported from Navigate. Student names and emails
+                    are ignored and never saved. You see exactly what will change before anything is
+                    written.
+                </p>
+            </div>
+        </div>
+    </div>
+    </AuthorizeView>
+
+    <AuthorizeView Roles="@Roles.Admins">
+    <div class="col-md-6">
+        <div class="card h-100 position-relative">
+            <div class="card-body">
+                <h3 class="h6 card-title">
+                    <a class="stretched-link" href="reports">Reports</a>
+                </h3>
+                <span class="badge text-bg-light mb-2">Graduate Assistants and the Department Head</span>
+                <p class="card-text small mb-0">
+                    Download the semester as a spreadsheet: tutor progress, or every observation in
+                    detail. Both files open in Excel.
+                </p>
+            </div>
+        </div>
+    </div>
+    </AuthorizeView>
+
+    <AuthorizeView Roles="@Roles.Admins">
+    <div class="col-md-6">
+        <div class="card h-100 position-relative">
+            <div class="card-body">
+                <h3 class="h6 card-title">
+                    <a class="stretched-link" href="admin/semesters">Semesters</a>
+                </h3>
+                <span class="badge text-bg-light mb-2">Graduate Assistants and the Department Head</span>
+                <p class="card-text small mb-0">
+                    Add or correct semester dates, and start a new semester: New tutors become
+                    Returning and everyone starts the term with no observations. Earlier semesters
+                    and their observations are kept.
+                </p>
+            </div>
+        </div>
+    </div>
+    </AuthorizeView>
+
+    <AuthorizeView Roles="@Roles.Admins">
+    <div class="col-md-6">
+        <div class="card h-100 position-relative">
+            <div class="card-body">
+                <h3 class="h6 card-title">
+                    <a class="stretched-link" href="admin/users">Users</a>
+                </h3>
+                <span class="badge text-bg-light mb-2">Graduate Assistants and the Department Head</span>
+                <p class="card-text small mb-0">
+                    Add staff accounts, set whether someone is a Program Assistant, Graduate
+                    Assistant or Department Head, and send a one-time link so they choose their own
+                    password.
+                </p>
+            </div>
+        </div>
+    </div>
+    </AuthorizeView>
+
+    <AuthorizeView Roles="@Roles.Admins">
+    <div class="col-md-6">
+        <div class="card h-100 position-relative">
+            <div class="card-body">
+                <h3 class="h6 card-title">
+                    <a class="stretched-link" href="admin/activity">Activity</a>
+                </h3>
+                <span class="badge text-bg-light mb-2">Graduate Assistants and the Department Head</span>
+                <p class="card-text small mb-0">
+                    Who did what and when: every claim, cancellation, edit, form save, import, sign-in and
+                    download, including attempts the app turned down. Search by person, kind of action
+                    or date, and open the full history of one tutor or observation.
+                </p>
+            </div>
+        </div>
+    </div>
+    </AuthorizeView>
+
+</div>
+
+<h2 class="h4 mt-5">Coming soon</h2>
+<ul class="text-secondary" style="max-width:62ch">
+    <li><b>Email reminders</b> &mdash; a nudge before an observation you have claimed, and a note when one has not been closed out.</li>
+</ul>
+
+<p class="text-secondary small mt-4 mb-0">
+    Something wrong, or an idea for it? Tell a Graduate Assistant.
+</p>
+
+@code {
+    private static string RoleLabel(System.Security.Claims.ClaimsPrincipal user) =>
+        user.IsInRole(Roles.DepartmentHead) ? Roles.DisplayName(Roles.DepartmentHead)
+        : user.IsInRole(Roles.GraduateAssistant) ? Roles.DisplayName(Roles.GraduateAssistant)
+        : user.IsInRole(Roles.ProgramAssistant) ? Roles.DisplayName(Roles.ProgramAssistant)
+        : "No role";
+}

@@ -10,8 +10,9 @@
 @inject ILogger<Login> Logger
 @inject NavigationManager NavigationManager
 @inject IdentityRedirectManager RedirectManager
+@inject TutorObservations.Web.Data.Audit.AccountAudit AccountAudit
 
-<PageTitle>Log in</PageTitle>
+<PageTitle>Log in · Tutoring Observation Platform</PageTitle>
 
 <h1>Log in</h1>
 <div class="row">
@@ -57,13 +58,8 @@
             </EditForm>
         </section>
     </div>
-    <div class="col-lg-4 col-lg-offset-2">
-        <section>
-            <h3>Use another service to log in.</h3>
-            <hr />
-            <ExternalLoginPicker />
-        </section>
-    </div>
+    @* The template's "Use another service to log in" column is gone: no external sign-in
+       providers are configured, so it only showed a link to Microsoft's setup docs. *@
 </div>
 
 @code {
@@ -101,6 +97,7 @@
         }
 
         SignInResult result;
+        var usedPasskey = !string.IsNullOrEmpty(Input.Passkey?.CredentialJson);
         if (!string.IsNullOrEmpty(Input.Passkey?.CredentialJson))
         {
             // When performing passkey sign-in, don't perform form validation.
@@ -119,6 +116,8 @@
             result = await SignInManager.PasswordSignInAsync(Input.Email, Input.Password, Input.RememberMe, lockoutOnFailure: true);
         }
 
+        // A successful sign-in is recorded by the sign-in cookie's OnSignedIn event (Program.cs), which
+        // also covers the two-factor and recovery-code pages. Failures are recorded here.
         if (result.Succeeded)
         {
             Logger.LogInformation("User logged in.");
@@ -133,10 +132,15 @@
         else if (result.IsLockedOut)
         {
             Logger.LogWarning("User account locked out.");
+            await AccountAudit.LockedOutAsync(usedPasskey ? null : Input.Email);
             RedirectManager.RedirectTo("Account/Lockout");
         }
         else
         {
+            await AccountAudit.SignInFailedAsync(usedPasskey ? null : Input.Email,
+                usedPasskey ? "passkey not accepted"
+                : result.IsNotAllowed ? "account not confirmed"
+                : "wrong email or password");
             errorMessage = "Error: Invalid login attempt.";
         }
     }

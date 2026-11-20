@@ -1,0 +1,318 @@
+@page "/admin/activity"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = Roles.Admins)]
+
+@using System.Globalization
+@using TutorObservations.Web.Data.Audit
+@inject AuditLog Audit
+@inject TimeProvider Clock
+@inject NavigationManager Navigation
+
+<PageTitle>Activity · Tutoring Observation Platform</PageTitle>
+
+<h1>Activity</h1>
+<p class="text-secondary" style="max-width:66ch">
+    Everything people have done in the app, newest first: claims and cancellations, edits, form saves, imports,
+    sign-ins and downloads, including attempts the app turned down. Entries can't be changed or deleted.
+    Passwords, password links and the written feedback on observation forms are never recorded.
+</p>
+
+<form class="activity-filters" @onsubmit="ApplyAsync" @onsubmit:preventDefault>
+    <div>
+        <label class="form-label" for="f-user">Person</label>
+        <select id="f-user" class="form-select form-select-sm" @bind="user">
+            <option value="">Everyone</option>
+            @foreach (var name in userNames)
+            {
+                <option value="@name">@name</option>
+            }
+        </select>
+    </div>
+    <div>
+        <label class="form-label" for="f-area">Area</label>
+        <select id="f-area" class="form-select form-select-sm" @bind="area" @bind:after="() => action = null">
+            <option value="">All areas</option>
+            @foreach (var a in AuditActions.Areas)
+            {
+                <option value="@a">@a</option>
+            }
+        </select>
+    </div>
+    <div>
+        <label class="form-label" for="f-action">Action</label>
+        <select id="f-action" class="form-select form-select-sm" @bind="action">
+            <option value="">Any action</option>
+            @foreach (var a in AuditActions.All.Where(a => string.IsNullOrEmpty(area) || a.Area == area))
+            {
+                <option value="@a.Code">@a.Label</option>
+            }
+        </select>
+    </div>
+    <div>
+        <label class="form-label" for="f-outcome">Outcome</label>
+        <select id="f-outcome" class="form-select form-select-sm" @bind="outcome">
+            <option value="">Any outcome</option>
+            @foreach (var o in Enum.GetValues<AuditOutcome>())
+            {
+                <option value="@o">@OutcomeName(o)</option>
+            }
+        </select>
+    </div>
+    <div>
+        <label class="form-label" for="f-from">From</label>
+        <input id="f-from" type="date" class="form-control form-control-sm" @bind="from" />
+    </div>
+    <div>
+        <label class="form-label" for="f-to">To</label>
+        <input id="f-to" type="date" class="form-control form-control-sm" @bind="to" />
+    </div>
+    <div class="grow">
+        <label class="form-label" for="f-q">Words in the entry</label>
+        <input id="f-q" type="search" class="form-control form-control-sm" placeholder="a tutor's name, a reason…" @bind="text" />
+    </div>
+    <div class="buttons">
+        <button type="submit" class="btn btn-sm btn-primary">Search</button>
+        <a class="btn btn-sm btn-outline-secondary" href="admin/activity">Reset</a>
+    </div>
+</form>
+
+@if (!string.IsNullOrEmpty(Type) && !string.IsNullOrEmpty(Id))
+{
+    <div class="alert alert-secondary py-2 d-flex flex-wrap gap-2 align-items-center" role="status">
+        @* A short number is worth showing; an account's long id is not. *@
+        <span>Showing the history of one @EntityName(Type).ToLowerInvariant()@(int.TryParse(Id, out _) ? $" (#{Id})" : ""), over every date.</span>
+        <a class="ms-auto" href="@WithoutHistoryUrl()">Show everything</a>
+    </div>
+}
+
+@if (results is null)
+{
+    <p><em>Loading&hellip;</em></p>
+}
+else if (results.Total == 0)
+{
+    <p class="text-secondary">Nothing matches. Try a wider date range or fewer filters.</p>
+}
+else
+{
+    <p class="text-secondary small mb-2" role="status">
+        @results.Total @(results.Total == 1 ? "entry" : "entries")@(results.PageCount > 1 ? $" · page {results.Page} of {results.PageCount}" : "")
+    </p>
+
+    <table class="activity">
+        <thead>
+            <tr>
+                <th scope="col">When</th>
+                <th scope="col">Who</th>
+                <th scope="col">What</th>
+                <th scope="col">Entry</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var entry in results.Items)
+            {
+                var local = Audit.ToLocal(entry.OccurredAt);
+                var details = AuditDetails.Describe(entry.Details);
+                var link = EntityLink(entry);
+                var isOpen = open.Contains(entry.AuditEntryId);
+                <tr class="@(entry.Outcome == AuditOutcome.Succeeded ? null : "not-done")">
+                    <td class="when" data-label="When">
+                        <span class="day">@local.ToString("ddd d MMM yyyy")</span>
+                        <span class="time">@local.ToString("h:mm tt")</span>
+                    </td>
+                    <td class="who" data-label="Who">
+                        @entry.UserName
+                        @if (entry.Role is { } role)
+                        {
+                            <span class="role">@Roles.DisplayName(role)</span>
+                        }
+                    </td>
+                    <td class="what" data-label="What">
+                        @AuditActions.Label(entry.Action)
+                        @if (entry.Outcome != AuditOutcome.Succeeded)
+                        {
+                            <span class="outcome @entry.Outcome.ToString().ToLowerInvariant()">@OutcomeName(entry.Outcome)</span>
+                        }
+                    </td>
+                    <td class="entry" data-label="Entry">
+                        <span>@entry.Summary</span>
+                        @if (details.Count > 0 || link is not null || entry.IpAddress is not null || entry.EntityId is not null)
+                        {
+                            <button type="button" class="btn btn-link btn-sm p-0 ms-1 more" aria-expanded="@(isOpen ? "true" : "false")"
+                                    @onclick="() => Toggle(entry.AuditEntryId)">@(isOpen ? "Less" : "More")</button>
+                        }
+                        @if (isOpen)
+                        {
+                            <dl class="details">
+                                @foreach (var (field, value) in details)
+                                {
+                                    <div><dt>@field</dt><dd>@value</dd></div>
+                                }
+                                @if (entry.IpAddress is { } ip)
+                                {
+                                    <div><dt>From address</dt><dd>@ip</dd></div>
+                                }
+                            </dl>
+                            <div class="links">
+                                @if (link is { } l)
+                                {
+                                    <a href="@l.Href">@l.Text</a>
+                                }
+                                @if (!string.IsNullOrEmpty(entry.EntityType) && !string.IsNullOrEmpty(entry.EntityId))
+                                {
+                                    <a href="@HistoryUrl(entry.EntityType, entry.EntityId)">
+                                        Everything about this @EntityName(entry.EntityType).ToLowerInvariant()
+                                    </a>
+                                }
+                            </div>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    @if (results.PageCount > 1)
+    {
+        <nav class="d-flex gap-2 mt-3" aria-label="Pages">
+            @if (results.Page > 1)
+            {
+                <a class="btn btn-sm btn-outline-secondary" href="@Url(results.Page - 1)">&larr; Newer</a>
+            }
+            @if (results.Page < results.PageCount)
+            {
+                <a class="btn btn-sm btn-outline-secondary" href="@Url(results.Page + 1)">Older &rarr;</a>
+            }
+        </nav>
+    }
+}
+
+@code {
+    // The filters live in the address, so a search can be shared and Back goes to the previous one.
+    [SupplyParameterFromQuery(Name = "user")] public string? User { get; set; }
+    [SupplyParameterFromQuery(Name = "area")] public string? Area { get; set; }
+    [SupplyParameterFromQuery(Name = "action")] public string? Action { get; set; }
+    [SupplyParameterFromQuery(Name = "outcome")] public string? Outcome { get; set; }
+    // Missing: the last week. Present but empty: no limit.
+    [SupplyParameterFromQuery(Name = "from")] public string? From { get; set; }
+    [SupplyParameterFromQuery(Name = "to")] public string? To { get; set; }
+    [SupplyParameterFromQuery(Name = "q")] public string? Q { get; set; }
+    [SupplyParameterFromQuery(Name = "type")] public string? Type { get; set; }
+    [SupplyParameterFromQuery(Name = "id")] public string? Id { get; set; }
+    [SupplyParameterFromQuery(Name = "page")] public int? Page { get; set; }
+
+    private const int DefaultDays = 7;
+
+    private string? user;
+    private string? area;
+    private string? action;
+    private string? outcome;
+    private DateTime? from;
+    private DateTime? to;
+    private string? text;
+
+    private List<string> userNames = [];
+    private AuditPage? results;
+    private Dictionary<string, int> observationTutors = [];
+    private readonly HashSet<long> open = [];
+
+    protected override async Task OnInitializedAsync() => userNames = await Audit.ListUserNamesAsync();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        user = Blank(User);
+        area = AuditActions.Areas.Contains(Area) ? Area : null;
+        action = Action is not null && AuditActions.IsKnown(Action) ? Action : null;
+        outcome = Enum.TryParse<AuditOutcome>(Outcome, out var o) ? o.ToString() : null;
+        // One thing's history covers every date unless a date was chosen.
+        from = From is null
+            ? (string.IsNullOrEmpty(Type) ? Clock.GetLocalNow().Date.AddDays(1 - DefaultDays) : null)
+            : ParseDate(From);
+        to = ParseDate(To);
+        text = Blank(Q);
+
+        open.Clear();
+        results = await Audit.SearchAsync(new AuditQuery(
+            UserName: user, Area: area, Action: action,
+            Outcome: outcome is null ? null : Enum.Parse<AuditOutcome>(outcome),
+            From: from, To: to, Text: text,
+            EntityType: Blank(Type), EntityId: Blank(Id),
+            Page: Page ?? 1));
+
+        observationTutors = await Audit.ObservationTutorsAsync(
+            results.Items.Where(e => e.EntityType == nameof(Observation)).Select(e => e.EntityId));
+    }
+
+    private void ApplyAsync() => Navigation.NavigateTo(Url());
+
+    private void Toggle(long id)
+    {
+        if (!open.Remove(id))
+        {
+            open.Add(id);
+        }
+    }
+
+    // The filters as they are on the page now, on the given page of results.
+    private string Url(int page = 1) => Build(user, area, action, outcome, from, to, text, Blank(Type), Blank(Id), page);
+
+    // Everything recorded about one thing, over every date.
+    private string HistoryUrl(string type, string id) => Build(null, null, null, null, null, null, null, type, id, 1);
+
+    // The same filters without the one-thing history; with no start date chosen, back to the last week.
+    private string WithoutHistoryUrl() => Build(user, area, action, outcome, from, to, text, null, null, 1, writeEmptyFrom: from is not null);
+
+    private string Build(string? user, string? area, string? action, string? outcome, DateTime? from, DateTime? to,
+        string? text, string? type, string? id, int page, bool writeEmptyFrom = true) =>
+        Navigation.GetUriWithQueryParameters(Navigation.ToAbsoluteUri("admin/activity").AbsoluteUri, new Dictionary<string, object?>
+        {
+            ["user"] = Blank(user),
+            ["area"] = Blank(area),
+            ["action"] = Blank(action),
+            ["outcome"] = Blank(outcome),
+            // An empty "from" means "no start date"; leaving it out means "the last week".
+            ["from"] = from is not null ? Day(from) : writeEmptyFrom ? "" : null,
+            ["to"] = to is not null ? Day(to) : null,
+            ["q"] = Blank(text),
+            ["type"] = type,
+            ["id"] = id,
+            ["page"] = page > 1 ? page : null,
+        });
+
+    private sealed record Link(string Href, string Text);
+
+    // Where an entry's thing can be opened: a tutor or an observation on the form page, a semester on
+    // Semesters. A tutor or observation that was deleted has nowhere to go.
+    private Link? EntityLink(AuditEntry entry) => entry.EntityType switch
+    {
+        nameof(Tutor) when int.TryParse(entry.EntityId, out var tutorId) && entry.Action != AuditActions.TutorDelete =>
+            new Link($"observation/{tutorId}", "Open the tutor"),
+        nameof(Observation) when entry.EntityId is { } id && observationTutors.TryGetValue(id, out var tutor) =>
+            new Link($"observation/{tutor}?observation={id}", "Open the observation"),
+        nameof(Semester) => new Link("admin/semesters", "Open Semesters"),
+        "User" => new Link("admin/users", "Open Users"),
+        _ => null,
+    };
+
+    private static string EntityName(string? type) => type switch
+    {
+        "TutoringSession" => "Appointment",
+        nameof(ObserverAvailability) => "Availability block",
+        null or "" => "Item",
+        _ => type,
+    };
+
+    private static string OutcomeName(AuditOutcome outcome) => outcome switch
+    {
+        AuditOutcome.Succeeded => "Done",
+        AuditOutcome.Refused => "Turned down",
+        _ => "Failed",
+    };
+
+    private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string Day(DateTime? date) => date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "";
+
+    private static DateTime? ParseDate(string? value) =>
+        DateTime.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
+}

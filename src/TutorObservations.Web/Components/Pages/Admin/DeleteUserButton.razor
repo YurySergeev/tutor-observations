@@ -1,0 +1,25 @@
+@rendermode InteractiveServer
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<button type="button" class="btn btn-sm btn-outline-danger user-delete-button" aria-label="@($"Delete {DisplayName}")" title="Delete user" @onclick="Open">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+        <path d="M2.5 4h11M6 4V2h4v2M4 4l.7 10h6.6L12 4M6.5 6.5v5M9.5 6.5v5" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+</button>
+
+@code {
+    [Parameter, EditorRequired] public string UserId { get; set; } = "";
+    [Parameter, EditorRequired] public string DisplayName { get; set; } = "";
+    private IJSObjectReference? module;
+    private async Task Open()
+    {
+        module ??= await JS.InvokeAsync<IJSObjectReference>("import", $"./{Assets["Components/Pages/Admin/DeleteUserButton.razor.js"]}");
+        await module.InvokeVoidAsync("open", UserId, DisplayName);
+    }
+    public async ValueTask DisposeAsync()
+    {
+        if (module is null) return;
+        try { await module.DisposeAsync(); } catch (JSDisconnectedException) { }
+    }
+}

@@ -1,0 +1,116 @@
+@using TutorObservations.Web.Data.Home
+@using TutorObservations.Web.Data.Statistics
+@using TutorObservations.Web.Data.Tracking
+@inject MyDayService MyDay
+
+<h2 class="h4 mt-4">Semester at a glance</h2>
+
+@if (!loaded)
+{
+    <p><em>Loading&hellip;</em></p>
+}
+else if (stats is null)
+{
+    <p class="text-secondary">No semester is set up yet. Add one on <a href="admin/semesters">Semesters</a>.</p>
+}
+else
+{
+    <p class="lead mb-3" style="max-width:70ch">
+        @if (stats.Time.Started)
+        {
+            <span>@stats.SemesterName, week <strong>@stats.Time.Week</strong> of @stats.Time.TotalWeeks.</span>
+        }
+        else
+        {
+            <span>@stats.SemesterName has not started yet.</span>
+        }
+        <strong>@stats.Tutors.Both</strong> of @stats.Tutors.Total tutors have both observations
+        (@stats.RequirementMetPercent%).
+        @if (stats.Time.Started && !stats.Time.Ended)
+        {
+            <span>@stats.Time.DaysLeft days left.</span>
+        }
+        @if (view!.BehindPace)
+        {
+            <span class="badge text-bg-warning align-middle">Behind pace</span>
+        }
+        else if (stats.NeededPerWeek is not null)
+        {
+            <span class="badge text-bg-success align-middle">On pace</span>
+        }
+    </p>
+
+    <div class="row g-3 mb-4">
+
+        <div class="col-md-6">
+            <div class="card h-100">
+                <div class="card-body">
+                    <h3 class="h6 card-title">Falling behind</h3>
+                    @if (none.Count == 0)
+                    {
+                        <p class="text-secondary small mb-2">Every tutor has at least one observation.</p>
+                    }
+                    else
+                    {
+                        <p class="small mb-2"><strong>@none.Count</strong> @(none.Count == 1 ? "tutor has" : "tutors have") no observation yet:</p>
+                        <ul class="small mb-2">
+                            @foreach (var t in none.Take(8))
+                            {
+                                <li>
+                                    @t.TutorName
+                                    @if (ObservationRules.IsNew(t))
+                                    {
+                                        <span class="badge text-bg-secondary">New</span>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                        @if (none.Count > 8)
+                        {
+                            <p class="text-secondary small mb-2">and @(none.Count - 8) more.</p>
+                        }
+                    }
+                    <a class="small" href="statistics">Open Statistics</a>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-6">
+            <div class="card h-100 @(stats.Statuses.ScheduledOverdue > 0 ? "border-warning" : "")">
+                <div class="card-body">
+                    <h3 class="h6 card-title">Scheduled but not closed</h3>
+                    @if (stats.Statuses.ScheduledOverdue == 0)
+                    {
+                        <p class="text-secondary small mb-2">Every scheduled observation past its date has been closed.</p>
+                    }
+                    else
+                    {
+                        <p class="small mb-2">
+                            <strong>@stats.Statuses.ScheduledOverdue</strong>
+                            @(stats.Statuses.ScheduledOverdue == 1 ? "observation is" : "observations are")
+                            past @(stats.Statuses.ScheduledOverdue == 1 ? "its" : "their") date and still open.
+                        </p>
+                    }
+                    <p class="small text-secondary mb-2">@stats.Attention.UpForGrabs appointments up for grabs.</p>
+                    <a class="small" href="calendar">Open the Calendar</a>
+                </div>
+            </div>
+        </div>
+
+    </div>
+}
+
+@code {
+    private MyDayAdminView? view;
+    private SemesterStatisticsResult? stats;
+    private IReadOnlyList<TutorRow> none = [];
+    private bool loaded;
+
+    protected override async Task OnInitializedAsync()
+    {
+        view = await MyDay.GetAdminAsync();
+        stats = view.Stats;
+        none = view.FallingBehind;
+        loaded = true;
+    }
+}

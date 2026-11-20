@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using TutorObservations.Web.Data.Audit;
+using TutorObservations.Web.Data.Mail;
 
 namespace TutorObservations.Web.Data;
 
@@ -19,6 +21,17 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<Semester> Semesters => Set<Semester>();
 
     public DbSet<TaskAnswer> TaskAnswers => Set<TaskAnswer>();
+
+    // Scheduling: sessions imported from the Navigate CSV, and observer free blocks.
+    // A claim is an Observation with Status = Scheduled and TutoringSessionId set.
+    public DbSet<TutoringSession> TutoringSessions => Set<TutoringSession>();
+    public DbSet<ObserverAvailability> ObserverAvailabilities => Set<ObserverAvailability>();
+
+    // Who did what and when. Append only; see AuditLog.
+    public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
+
+    // Emails waiting to go, and the record of those that went. See EmailOutboxProcessor.
+    public DbSet<OutboxEmail> OutboxEmails => Set<OutboxEmail>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -55,6 +68,24 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             o.HasIndex(x => new { x.TutorId, x.SemesterId, x.ObservationNumber })
                 .IsUnique()
                 .HasFilter("[ObservationNumber] IS NOT NULL AND [SemesterId] IS NOT NULL");
+
+            // Claim races are settled by these two. Status is stored as text, so the filter
+            // matches 'Scheduled' rather than an ordinal. Cancelling or marking a no-show
+            // leaves the filter and frees both the appointment and the tutor.
+            o.HasIndex(x => x.TutoringSessionId)
+                .IsUnique()
+                .HasFilter("[Status] = 'Scheduled' AND [TutoringSessionId] IS NOT NULL");
+            // Scoped to claims (TutoringSessionId set). Observations imported from the old
+            // workbook can legitimately have several scheduled rows per tutor across semesters,
+            // so this backstop only covers rows the scheduler created. The full
+            // one-in-flight-per-tutor rule lives in SchedulingRules.
+            o.HasIndex(x => x.TutorId)
+                .IsUnique()
+                .HasFilter("[Status] = 'Scheduled' AND [TutoringSessionId] IS NOT NULL");
+
+            o.HasOne(x => x.TutoringSession).WithMany()
+                .HasForeignKey(x => x.TutoringSessionId)
+                .OnDelete(DeleteBehavior.SetNull);
         });
 
         // One form per observation (class diagram: Observation 1 -- 0..1 ObservationForm).
@@ -64,5 +95,38 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             .OnDelete(DeleteBehavior.Cascade);
         builder.Entity<EvalScore>()
             .HasIndex(s => new { s.ObservationFormId, s.Category }).IsUnique();
+
+        builder.Entity<TutoringSession>().HasIndex(s => s.ExternalKey).IsUnique();
+        builder.Entity<TutoringSession>().HasIndex(s => s.StartsAt);
+
+        builder.Entity<ObserverAvailability>()
+            .HasOne(a => a.ProgramAssistant).WithMany()
+            .HasForeignKey(a => a.ProgramAssistantId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<ObserverAvailability>()
+            .HasIndex(a => new { a.ProgramAssistantId, a.Day });
+
+        builder.Entity<AuditEntry>(e =>
+        {
+            e.Property(x => x.Outcome).HasConversion<string>().HasMaxLength(10);
+            // The Activity page: newest first, one person's actions, one thing's history, one kind of action.
+            e.HasIndex(x => x.OccurredAt);
+            e.HasIndex(x => new { x.UserId, x.OccurredAt });
+            e.HasIndex(x => new { x.EntityType, x.EntityId });
+            e.HasIndex(x => x.Action);
+        });
+
+        builder.Entity<OutboxEmail>(e =>
+        {
+            // Stored as text, like Observation.Status, so the table reads well in SQL tools.
+            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            // The sender takes the oldest due email, and counts the last hour's attempts.
+            e.HasIndex(x => new { x.Status, x.NextAttemptAt });
+            e.HasIndex(x => x.LastAttemptAt);
+            // At most one waiting email per user, even when two requests queue at once.
+            e.HasIndex(x => x.UserId).IsUnique().HasFilter("[Status] = 'Pending'").HasDatabaseName("IX_OutboxEmails_UserId_OnePending");
+        });
     }
 }

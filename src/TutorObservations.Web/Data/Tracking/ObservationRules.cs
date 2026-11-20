@@ -60,6 +60,19 @@ public static class ObservationRules
         return latest is null || latest.Value.Date <= today.Date.AddDays(-DaysBetweenObservations);
     }
 
+    // Whether this tutor may be observed on a given date. CanBeScheduled asks about today, which is
+    // right for the tracking grid; this measures the 14-day gap against the date of the session being
+    // claimed, so a future slot that clears the gap is bookable even when today does not.
+    public static bool CanBeObservedOn(TutorRow t, DateTime sessionDate)
+    {
+        if (IsProgramAssistant(t) || t.ObsCount >= RequiredObservations)
+        {
+            return false;
+        }
+        var latest = new[] { t.Observ1, t.Observ2 }.Max();
+        return latest is null || latest.Value.Date <= sessionDate.Date.AddDays(-DaysBetweenObservations);
+    }
+
     public static IEnumerable<TutorRow> Apply(string? filter, IEnumerable<TutorRow> tutors, DateTime today) => filter switch
     {
         NewAll => tutors.Where(IsNew),
@@ -71,5 +84,31 @@ public static class ObservationRules
         BothCompleted => tutors.Where(BothObservationsCompleted),
         ProgramAssistants => tutors.Where(IsProgramAssistant),
         _ => tutors,
+    };
+
+    // Tutor search, on Statistics and in the top bar: tutors whose last name, first name or Kent
+    // username contains the text, or whose name does as "Last, First" or "First Last". Blank text keeps everyone.
+    public static IEnumerable<TutorRow> Search(string? text, IEnumerable<TutorRow> tutors)
+    {
+        var wanted = text?.Trim();
+        if (string.IsNullOrEmpty(wanted))
+        {
+            return tutors;
+        }
+        return tutors.Where(t =>
+            t.LastName.Contains(wanted, StringComparison.OrdinalIgnoreCase)
+            || t.FirstName.Contains(wanted, StringComparison.OrdinalIgnoreCase)
+            || t.User.Contains(wanted, StringComparison.OrdinalIgnoreCase)
+            || t.TutorName.Contains(wanted, StringComparison.OrdinalIgnoreCase)
+            || $"{t.FirstName} {t.LastName}".Contains(wanted, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // Tutors with exactly none, one, or both of the required observations, as the Statistics page
+    // counts them: PAs are never included. Null keeps everyone, PAs too.
+    public static IEnumerable<TutorRow> WithCompleted(int? observations, IEnumerable<TutorRow> tutors) => observations switch
+    {
+        null => tutors,
+        >= RequiredObservations => tutors.Where(t => !IsProgramAssistant(t) && t.ObsCount >= RequiredObservations),
+        _ => tutors.Where(t => !IsProgramAssistant(t) && t.ObsCount == observations),
     };
 }

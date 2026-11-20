@@ -7,9 +7,10 @@
 @inject SignInManager<ApplicationUser> SignInManager
 @inject UserManager<ApplicationUser> UserManager
 @inject IdentityRedirectManager RedirectManager
+@inject TutorObservations.Web.Data.Audit.AccountAudit AccountAudit
 @inject ILogger<LoginWithRecoveryCode> Logger
 
-<PageTitle>Recovery code verification</PageTitle>
+<PageTitle>Recovery code verification · Tutoring Observation Platform</PageTitle>
 
 <h1>Recovery code verification</h1>
 <hr />
@@ -68,11 +69,13 @@
         else if (result.IsLockedOut)
         {
             Logger.LogWarning("User account locked out.");
+            await AccountAudit.LockedOutAsync(user);
             RedirectManager.RedirectTo("Account/Lockout");
         }
         else
         {
             Logger.LogWarning("Invalid recovery code entered for user with ID '{UserId}' ", userId);
+            await AccountAudit.SignInFailedAsync(user, "wrong recovery code");
             message = "Error: Invalid recovery code entered.";
         }
     }

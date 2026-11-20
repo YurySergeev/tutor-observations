@@ -6,10 +6,11 @@
 
 main {
     flex: 1;
+    min-width: 0;
 }
 
 .sidebar {
-    background-image: linear-gradient(180deg, rgb(5, 39, 103) 0%, #3a0647 70%);
+    background-color: var(--ksu-blue);
 }
 
 .top-row {
@@ -52,6 +53,9 @@ main {
     }
 
     .sidebar {
+        z-index: 20;
+        display: flex;
+        flex-direction: column;
         width: 250px;
         height: 100vh;
         position: sticky;

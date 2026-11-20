@@ -2,18 +2,91 @@ html, body {
     font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
 }
 
-a, .btn-link {
-    color: #006bb7;
+/* Kent State colours. Blue carries the interface; gold is an accent only, and never sits under
+   white text. Tutor progress and status colours are separate and do not come from these. */
+:root {
+    --ksu-blue: #003976;
+    --ksu-blue-dark: #002a57;
+    --ksu-blue-light: #2f6199;
+    --ksu-blue-tint: #e6ebf1;
+    --ksu-gold: #EFAB00;
+
+    --bs-primary: var(--ksu-blue);
+    --bs-primary-rgb: 0, 57, 118;
+    --bs-link-color: var(--ksu-blue);
+    --bs-link-color-rgb: 0, 57, 118;
+    --bs-link-hover-color: var(--ksu-blue-dark);
+    --bs-link-hover-color-rgb: 0, 42, 87;
 }
+
+/* The Radzen stylesheet loads after this one and sets the same variables on :root, so these
+   need the extra weight of the element name to win. */
+html:root {
+    --rz-primary: var(--ksu-blue);
+    --rz-primary-light: var(--ksu-blue-light);
+    --rz-primary-lighter: rgba(0, 57, 118, 0.12);
+    --rz-primary-dark: var(--ksu-blue-dark);
+    --rz-primary-darker: #001f40;
+    --rz-on-primary: #ffffff;
+    --rz-on-primary-light: #ffffff;
+    --rz-on-primary-lighter: var(--ksu-blue);
+    --rz-on-primary-dark: #ffffff;
+    --rz-on-primary-darker: #ffffff;
+    --rz-link-color: var(--ksu-blue);
+    --rz-link-hover-color: var(--ksu-blue-dark);
+}
+
+a, .btn-link {
+    color: var(--ksu-blue);
+}
+
+    a:hover, .btn-link:hover {
+        color: var(--ksu-blue-dark);
+    }
 
 .btn-primary {
-    color: #fff;
-    background-color: #1b6ec2;
-    border-color: #1861ac;
+    --bs-btn-color: #fff;
+    --bs-btn-bg: var(--ksu-blue);
+    --bs-btn-border-color: var(--ksu-blue);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--ksu-blue-dark);
+    --bs-btn-hover-border-color: var(--ksu-blue-dark);
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--ksu-blue-dark);
+    --bs-btn-active-border-color: var(--ksu-blue-dark);
+    --bs-btn-disabled-color: #fff;
+    --bs-btn-disabled-bg: var(--ksu-blue);
+    --bs-btn-disabled-border-color: var(--ksu-blue);
 }
 
-.btn:focus, .btn:active:focus, .btn-link.nav-link:focus, .form-control:focus, .form-check-input:focus {
-  box-shadow: 0 0 0 0.1rem white, 0 0 0 0.25rem #258cfb;
+.btn-outline-primary {
+    --bs-btn-color: var(--ksu-blue);
+    --bs-btn-border-color: var(--ksu-blue);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--ksu-blue);
+    --bs-btn-hover-border-color: var(--ksu-blue);
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--ksu-blue);
+    --bs-btn-active-border-color: var(--ksu-blue);
+    --bs-btn-disabled-color: var(--ksu-blue);
+    --bs-btn-disabled-border-color: var(--ksu-blue);
+}
+
+.nav-pills {
+    --bs-nav-pills-link-active-bg: var(--ksu-blue);
+}
+
+.form-check-input:checked {
+    background-color: var(--ksu-blue);
+    border-color: var(--ksu-blue);
+}
+
+.form-control:focus, .form-select:focus, .form-check-input:focus {
+    border-color: var(--ksu-blue-light);
+}
+
+.btn:focus, .btn:active:focus, .btn-link.nav-link:focus, .form-control:focus, .form-select:focus, .form-check-input:focus {
+  box-shadow: 0 0 0 0.1rem white, 0 0 0 0.25rem var(--ksu-blue-light);
 }
 
 .content {

@@ -499,3 +499,14 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+docs/plans/azure-demo-hosting-plan.md
+docs/plans/observation-scheduling-plan.md
+docs/plans/observation-scheduling-review-notes.md
+docs/plans/home-page-plan.md
+docs/plans/csv-export-plan.md
+
+docs/plans/demo-build-plan.md
+demo-data/
+docs/plans/observe-now-design.md
+docs/plans/observe-now-plan.md
+docs/plans/*
