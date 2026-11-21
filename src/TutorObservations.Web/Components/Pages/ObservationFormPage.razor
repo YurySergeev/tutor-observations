@@ -58,6 +58,23 @@ else
         </button>
     </div>
 
+    @if (previousGoal is not null)
+    {
+        <RadzenCard class="mb-3">
+            <h4>Goal from Previous Observation</h4>
+            <p class="text-muted">Review the goal and action steps from the tutor's previous submitted observation this semester.</p>
+
+            <span class="field-label">Previous Goal</span>
+            <p>@(string.IsNullOrWhiteSpace(previousGoal.Goal) ? "No goal recorded." : previousGoal.Goal)</p>
+
+            <span class="field-label">Action Steps</span>
+            <ol>
+                <li>@(string.IsNullOrWhiteSpace(previousGoal.ActionStep1) ? "No action step recorded." : previousGoal.ActionStep1)</li>
+                <li>@(string.IsNullOrWhiteSpace(previousGoal.ActionStep2) ? "No action step recorded." : previousGoal.ActionStep2)</li>
+            </ol>
+        </RadzenCard>
+    }
+
     @if (form.Status != FormStatus.Submitted)
     {
         <div class="print-only">
@@ -248,6 +265,7 @@ else
 
     private Tutor? tutor;
     private ObservationForm form = new();
+    private PreviousGoal? previousGoal;
     private FormTabs tabs = new([], null);
     private int? currentId;      // the observation being edited; null = a new one, created on first save
     private bool onNext;         // the Next / New observation tab is selected
@@ -308,6 +326,7 @@ else
         currentId = loaded.ObservationId;
         onNext = next || loaded.ObservationId is null;
         form = loaded.Form;
+        previousGoal = loaded.PreviousGoal;
 
         meetingType = loaded.MeetingType;
         var isNew = form.Id == 0;

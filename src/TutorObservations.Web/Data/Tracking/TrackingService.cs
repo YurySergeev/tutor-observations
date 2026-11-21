@@ -335,35 +335,61 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
 
     // The saved form of this tutor's observation, or a new one pre-filled from it. An id that is not
     // this tutor's, or none, gives a blank form for a new observation (ObservationId null).
+    
     public async Task<LoadedForm> LoadFormAsync(int tutorId, int? observationId, CancellationToken ct = default)
     {
-        if (observationId is not int id)
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+
+        Observation? observation = null;
+
+        if (observationId is int id)
         {
-            return new LoadedForm(null, new ObservationForm());
+            observation = await db.Observations
+                .Include(o => o.Location)
+                .Include(o => o.Form).ThenInclude(f => f!.Scores)
+                .Include(o => o.Form).ThenInclude(f => f!.Tasks)
+                .FirstOrDefaultAsync(o => o.ObservationId == id && o.TutorId == tutorId, ct);
+
+            if (observation is null)
+            {
+                return new LoadedForm(null, new ObservationForm());
+            }
         }
 
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var observation = await db.Observations
-            .Include(o => o.Location)
-            .Include(o => o.Form).ThenInclude(f => f!.Scores)
-            .Include(o => o.Form).ThenInclude(f => f!.Tasks)
-            .FirstOrDefaultAsync(o => o.ObservationId == id && o.TutorId == tutorId, ct);
+        PreviousGoal? previousGoal = null;
+
+        if (observation is null || observation.ObservationNumber > 1)
+        {
+            previousGoal = await db.Observations
+                .AsNoTracking()
+                .Where(o =>
+                    o.TutorId == tutorId &&
+                    o.ObservationNumber == 1 &&
+                    o.Form != null &&
+                    o.Form.Status == FormStatus.Submitted)
+                .Select(o => new PreviousGoal(
+                    o.Form!.Goal,
+                    o.Form.ActionStep1,
+                    o.Form.ActionStep2))
+                .FirstOrDefaultAsync(ct);
+        }
 
         if (observation is null)
         {
-            return new LoadedForm(null, new ObservationForm());
+            return new LoadedForm(null, new ObservationForm(), PreviousGoal: previousGoal);
         }
+
         if (observation.Form is { } existing)
         {
             existing.Scores = existing.Scores.ToList();
             existing.Tasks = existing.Tasks.ToList();
-            return new LoadedForm(id, existing, observation.MeetingType);
-        }
-        return new LoadedForm(id, new ObservationForm
+            return new LoadedForm(observation.ObservationId, existing, observation.MeetingType, previousGoal);        }
+
+        return new LoadedForm(observation.ObservationId, new ObservationForm
         {
             ObservedAt = observation.ScheduledDate,
             Location = observation.Location?.Name ?? "",
-        }, observation.MeetingType);
+        }, observation.MeetingType, previousGoal);
     }
 
     // Saves a draft or submits the form. With no observation id, the first save creates a new
