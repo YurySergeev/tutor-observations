@@ -357,13 +357,13 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
         {
             existing.Scores = existing.Scores.ToList();
             existing.Tasks = existing.Tasks.ToList();
-            return new LoadedForm(id, existing);
+            return new LoadedForm(id, existing, observation.MeetingType);
         }
         return new LoadedForm(id, new ObservationForm
         {
             ObservedAt = observation.ScheduledDate,
             Location = observation.Location?.Name ?? "",
-        });
+        }, observation.MeetingType);
     }
 
     // Saves a draft or submits the form. With no observation id, the first save creates a new
@@ -371,7 +371,8 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
     // person's My Schedule). Submitting completes it and numbers it (ObservationNumbering).
     // Recorded as a draft save or a submit, with which observation; never the written feedback.
     public async Task<SavedForm> SaveFormAsync(int tutorId, int? observationId, ObservationForm form, string status,
-        string? userId, string? userName, int? observerProgramAssistantId, bool dropIn = false, CancellationToken ct = default)
+    string? userId, string? userName, int? observerProgramAssistantId, bool dropIn = false,
+    CancellationToken ct = default, MeetingType? meetingType = null)
     {
         var action = status == FormStatus.Submitted ? AuditActions.FormSubmit : AuditActions.FormSaveDraft;
         string tutorName;
@@ -384,13 +385,13 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
 
         SavedForm? saved = null;
         await AuditedAsync(action, $"Form for {tutorName}", observationId, async () =>
-            saved = await SaveFormCoreAsync(tutorId, tutorName, observationId, form, status, userId, userName, observerProgramAssistantId, dropIn, action, ct),
+            saved = await SaveFormCoreAsync(tutorId, tutorName, observationId, form, status, userId, userName, observerProgramAssistantId, dropIn, meetingType, action, ct),
             nameof(Observation));
         return saved!;
     }
 
     private async Task<SavedForm> SaveFormCoreAsync(int tutorId, string tutorName, int? observationId, ObservationForm form, string status,
-        string? userId, string? userName, int? observerProgramAssistantId, bool dropIn, string action, CancellationToken ct)
+        string? userId, string? userName, int? observerProgramAssistantId, bool dropIn, MeetingType? meetingType, string action, CancellationToken ct)
     {
         if (status == FormStatus.Submitted && form.ObservedAt is null)
         {
@@ -417,6 +418,8 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             };
             db.Observations.Add(observation);
         }
+
+        observation.MeetingType = meetingType ?? observation.MeetingType;
 
         if (status == FormStatus.Submitted)
         {

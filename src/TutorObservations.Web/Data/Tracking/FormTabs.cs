@@ -8,7 +8,7 @@ public sealed record FormTab(int ObservationId, string Label);
 public sealed record FormTabs(IReadOnlyList<FormTab> Tabs, int? NextOpenObservationId);
 
 // A form ready to edit. ObservationId is null for a new observation that is created on first save.
-public sealed record LoadedForm(int? ObservationId, ObservationForm Form);
+public sealed record LoadedForm(int? ObservationId, ObservationForm Form, MeetingType? MeetingType = null);
 
 // What a save produced: the observation it is on, and its number once it is completed.
 public sealed record SavedForm(int ObservationId, int? ObservationNumber);
