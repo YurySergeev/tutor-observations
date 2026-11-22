@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using System.Data;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -12,8 +11,10 @@ public sealed record UserAdminAccess(string UserId, bool IsDepartmentHead, Audit
     public IReadOnlyList<string> AssignableRoles => IsDepartmentHead ? Roles.All : [Roles.ProgramAssistant, Roles.GraduateAssistant];
     public bool CanManage(IEnumerable<string> targetRoles) => IsDepartmentHead || !targetRoles.Contains(Roles.DepartmentHead);
 }
-public sealed record UserPasswordLink(string Email, string Token);
 
+// Who may manage which accounts, and the account changes other than adding people: role changes,
+// deleting and disabling. Adding accounts, password links and emails are in UserAccountService,
+// which asks this service for the same checks (GetAccessAsync, GetManagedUserAsync).
 // Identity and its audit entry share the scoped Identity DbContext and transaction. Every action
 // re-reads the actor's stored roles: an old cookie or a forged form cannot grant admin powers.
 public sealed class UserAdministrationService(UserManager<ApplicationUser> users, ApplicationDbContext db,
@@ -32,22 +33,6 @@ public sealed class UserAdministrationService(UserManager<ApplicationUser> users
         return new(user.Id, head, new AuditActor(user.Id, user.Email ?? user.UserName ?? user.Id,
             head ? Roles.DepartmentHead : Roles.GraduateAssistant));
     }
-
-    public Task<ApplicationUser> CreateAsync(string name, string email, string role) =>
-        ExecuteAsync(AuditActions.UserCreate, null, async access =>
-        {
-            RequireAssignable(access, role);
-            name = name?.Trim() ?? "";
-            email = email?.Trim() ?? "";
-            if (name.Length is 0 or > 100 || email.Length > 256 || !new EmailAddressAttribute().IsValid(email) || email.Length == 0)
-                throw new UserAdministrationException("Enter a name (up to 100 characters) and a valid email.");
-            var user = new ApplicationUser { UserName = email, Email = email, EmailConfirmed = true, DisplayName = name };
-            Check(await users.CreateAsync(user));
-            Check(await users.AddToRoleAsync(user, role));
-            return (user, new AuditRecord(AuditActions.UserCreate,
-                $"Added {name} ({email}) as {Roles.DisplayName(role)}", EntityType: "User", EntityId: user.Id,
-                Details: new { Email = email, Role = role }));
-        });
 
     public Task<bool> ChangeRoleAsync(string userId, string role) =>
         ExecuteAsync(AuditActions.UserRoleChange, userId, async access =>
@@ -88,25 +73,18 @@ public sealed class UserAdministrationService(UserManager<ApplicationUser> users
                 $"{(disabled ? "Disabled" : "Enabled")} {user.Email}", EntityType: "User", EntityId: user.Id));
         });
 
-    public Task<UserPasswordLink> CreatePasswordLinkAsync(string userId) =>
-        ExecuteAsync(AuditActions.UserResetLink, userId, async access =>
+    // The account, if the signed-in admin may manage it (only the Department Head manages Department
+    // Head accounts). A refusal is recorded under action. For UserAccountService: password links and emails.
+    public Task<ApplicationUser> GetManagedUserAsync(string userId, string action) =>
+        ExecuteAsync(action, userId, async access =>
         {
             var (user, _) = await TargetAsync(access, userId);
-            var token = await users.GeneratePasswordResetTokenAsync(user);
-            return (new UserPasswordLink(user.Email ?? "", token), new AuditRecord(AuditActions.UserResetLink,
-                $"Made a one-time password link for {user.Email}", EntityType: "User", EntityId: user.Id));
-        });
-
-    // The outbox uses its own DbContext, so authorize and finish the Identity transaction before
-    // queueing. This applies the same Head-account protection as copied password links.
-    public Task<ApplicationUser> GetEmailRecipientAsync(string userId) =>
-        ExecuteAsync(AuditActions.UserEmailQueued, userId, async access =>
-        {
-            var (user, _) = await TargetAsync(access, userId);
-            if (user.LockoutEnd is { } end && end > DateTimeOffset.UtcNow.AddYears(50))
-                throw new UserAdministrationException($"Enable {user.Email} before emailing them a password link.");
             return (user, (AuditRecord?)null);
         });
+
+    // Disabled by an admin: locked until far in the future (a wrong-password lockout is short).
+    public static bool IsDisabled(ApplicationUser user) =>
+        user.LockoutEnd is { } end && end > DateTimeOffset.UtcNow.AddYears(50);
 
     private async Task<(ApplicationUser User, IList<string> Roles)> TargetAsync(UserAdminAccess access, string id)
     {

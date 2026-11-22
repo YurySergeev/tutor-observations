@@ -335,7 +335,7 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
 
     // The saved form of this tutor's observation, or a new one pre-filled from it. An id that is not
     // this tutor's, or none, gives a blank form for a new observation (ObservationId null).
-    
+    // PreviousGoal is the goal from this tutor's latest submitted observation before this one.
     public async Task<LoadedForm> LoadFormAsync(int tutorId, int? observationId, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -356,23 +356,7 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             }
         }
 
-        PreviousGoal? previousGoal = null;
-
-        if (observation is null || observation.ObservationNumber > 1)
-        {
-            previousGoal = await db.Observations
-                .AsNoTracking()
-                .Where(o =>
-                    o.TutorId == tutorId &&
-                    o.ObservationNumber == 1 &&
-                    o.Form != null &&
-                    o.Form.Status == FormStatus.Submitted)
-                .Select(o => new PreviousGoal(
-                    o.Form!.Goal,
-                    o.Form.ActionStep1,
-                    o.Form.ActionStep2))
-                .FirstOrDefaultAsync(ct);
-        }
+        var previousGoal = await PreviousGoalAsync(db, tutorId, observation, ct);
 
         if (observation is null)
         {
@@ -383,13 +367,39 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
         {
             existing.Scores = existing.Scores.ToList();
             existing.Tasks = existing.Tasks.ToList();
-            return new LoadedForm(observation.ObservationId, existing, observation.MeetingType, previousGoal);        }
+            return new LoadedForm(observation.ObservationId, existing, observation.MeetingType, previousGoal);
+        }
 
         return new LoadedForm(observation.ObservationId, new ObservationForm
         {
             ObservedAt = observation.ScheduledDate,
             Location = observation.Location?.Name ?? "",
         }, observation.MeetingType, previousGoal);
+    }
+
+    // The tutor's latest submitted observation in the same semester, before this one. "This one" is
+    // the observation being edited, or a new observation in the current semester. Numbers are per
+    // semester, and only given on submit, so a scheduled Observation 2 still finds Observation 1.
+    private async Task<PreviousGoal?> PreviousGoalAsync(ApplicationDbContext db, int tutorId, Observation? observation,
+        CancellationToken ct)
+    {
+        var semesterId = observation is null ? await CurrentSemesterIdAsync(ct) : observation.SemesterId;
+        var thisId = observation?.ObservationId;
+        var thisNumber = observation?.ObservationNumber;
+
+        return await db.Observations
+            .AsNoTracking()
+            .Where(o => o.TutorId == tutorId
+                && o.SemesterId == semesterId
+                && o.ObservationId != thisId
+                && o.Status == ObservationStatus.Completed
+                && o.ObservationNumber != null
+                && (thisNumber == null || o.ObservationNumber < thisNumber)
+                && o.Form != null
+                && o.Form.Status == FormStatus.Submitted)
+            .OrderByDescending(o => o.ObservationNumber)
+            .Select(o => new PreviousGoal(o.Form!.Goal, o.Form.ActionStep1, o.Form.ActionStep2))
+            .FirstOrDefaultAsync(ct);
     }
 
     // Saves a draft or submits the form. With no observation id, the first save creates a new

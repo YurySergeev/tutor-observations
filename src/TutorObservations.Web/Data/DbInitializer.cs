@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 namespace TutorObservations.Web.Data;
 
 // Runs at startup when Database:InitializeOnStartup is true:
-//  1. applies EF Core migrations,
+//  1. applies EF Core migrations, then adds the default locations that are missing (DefaultLocations),
 //  2. creates the roles,
 //  3. in Development only, creates one sign-in-ready account per role from DevAccounts, all with the
 //     DevAccounts:Password user-secret, and puts that password back at every start,
@@ -27,26 +27,27 @@ public static class DbInitializer
             try
             {
                 await db.Database.MigrateAsync();
-                
-                var defaultLocations = new[] { "Tri Towers", "Eastway" };
-
-                foreach (var name in defaultLocations)
-                {
-                    if (!await db.Locations.AnyAsync(l => l.Name == name))
-                    {
-                        db.Locations.Add(new Location { Name = name });
-                    }
-                }
-
-                await db.SaveChangesAsync();
             }
-            
             catch (SqlException ex)
             {
                 logger.LogCritical(ex,
                     "Could not connect to the database. Running locally? Start Docker Desktop, run 'docker compose up -d' " +
                     "in the repo folder, and wait until 'docker ps' shows tutorobs-sql as (healthy). Then run the app again.");
                 throw;
+            }
+
+            // Not part of the migration: if this fails the site still starts, with the locations it has.
+            try
+            {
+                var added = await DefaultLocations.AddMissingAsync(db);
+                if (added.Count > 0)
+                {
+                    logger.LogInformation("Added default locations: {Locations}.", string.Join(", ", added));
+                }
+            }
+            catch (Exception ex) when (ex is DbUpdateException or SqlException)
+            {
+                logger.LogWarning(ex, "Could not add the default locations.");
             }
         }
 

@@ -169,26 +169,10 @@
 
     private async Task HandleAsync()
     {
+        // For the role list only: Accounts checks what this admin may add (Department Head rows are
+        // skipped unless the Department Head is signed in).
         try { access = await Administration.GetAccessAsync(); }
         catch (UserAdministrationException ex) { error = ex.Message; access = null; return; }
-        if (!access.AssignableRoles.Contains(Bulk.DefaultRole))
-        {
-            error = "Choose an allowed default role. Only the Department Head can assign the Department Head role.";
-            checkedFingerprint = null;
-            return;
-        }
-        var candidate = await Accounts.PreviewBulkAsync(Bulk.Text, Bulk.DefaultRole);
-        if (candidate.Rows.Any(row => row.Ok && !access.AssignableRoles.Contains(row.Role)))
-        {
-            preview = candidate with
-            {
-                Rows = candidate.Rows.Select(row => row.Ok && !access.AssignableRoles.Contains(row.Role)
-                    ? row with { Problems = ["Only the Department Head can assign this role"] } : row).ToArray(),
-            };
-            error = "Remove the Department Head rows before adding this list. Only the Department Head can add those accounts.";
-            checkedFingerprint = null;
-            return;
-        }
         var fingerprint = Fingerprint(Bulk.DefaultRole, Bulk.Text);
         if (Bulk.Command == "create" && fingerprint == Bulk.Checked)
         {

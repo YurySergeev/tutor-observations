@@ -41,20 +41,10 @@ public sealed class AnalyticsService(
             })
             .ToListAsync(ct);
 
-        // Apply the Day/Night filter after retrieving the location names.
-        // This lets us use different nighttime hours for the Library.
         if (timePeriod != AnalyticsTimePeriod.All)
         {
             observations = observations
-                .Where(o => o.ScheduledDate.HasValue)
-                .Where(o =>
-                {
-                    var period = GetTimePeriod(
-                        o.ScheduledDate!.Value,
-                        o.LocationName);
-
-                    return period == timePeriod;
-                })
+                .Where(o => o.ScheduledDate.HasValue && PeriodOf(o.ScheduledDate.Value) == timePeriod)
                 .ToList();
         }
 
@@ -98,13 +88,8 @@ public sealed class AnalyticsService(
             })
             .ToList();
 
-        var dayCount = datedObservations.Count(o =>
-            GetTimePeriod(o.ScheduledDate!.Value, o.LocationName)
-                == AnalyticsTimePeriod.Day);
-
-        var nightCount = datedObservations.Count(o =>
-            GetTimePeriod(o.ScheduledDate!.Value, o.LocationName)
-                == AnalyticsTimePeriod.Night);
+        var dayCount = datedObservations.Count(o => PeriodOf(o.ScheduledDate!.Value) == AnalyticsTimePeriod.Day);
+        var nightCount = datedObservations.Count - dayCount;
 
         return new AnalyticsData
         {
@@ -118,36 +103,13 @@ public sealed class AnalyticsService(
         };
     }
 
-    private static AnalyticsTimePeriod GetTimePeriod(
-        DateTime scheduledDate,
-        string locationName)
-    {
-        var time = scheduledDate.TimeOfDay;
+    // Night appointments start at 6 PM or later (6–8 PM, and 6–7 PM in the Library); day ones start
+    // 9 AM–5 PM. Every start time falls in exactly one, so the two filters always add up to All,
+    // including an appointment that starts between 5 and 6 PM or outside the usual hours.
+    public static readonly TimeSpan NightStartsAt = TimeSpan.FromHours(18);
 
-        // Day appointments start between 9:00 AM and 5:00 PM.
-        if (time >= TimeSpan.FromHours(9) &&
-            time <= TimeSpan.FromHours(17))
-        {
-            return AnalyticsTimePeriod.Day;
-        }
-
-        // Library appointments can start between 6:00 PM and 7:00 PM.
-        var isLibrary = locationName.Contains(
-            "Library",
-            StringComparison.OrdinalIgnoreCase);
-
-        var lastNightStart = isLibrary
-            ? TimeSpan.FromHours(19)
-            : TimeSpan.FromHours(20);
-
-        // Other locations can have appointments starting through 8:00 PM.
-        if (time >= TimeSpan.FromHours(18) && time <= lastNightStart)
-        {
-            return AnalyticsTimePeriod.Night;
-        }
-
-        return AnalyticsTimePeriod.All;
-    }
+    public static AnalyticsTimePeriod PeriodOf(DateTime start) =>
+        start.TimeOfDay >= NightStartsAt ? AnalyticsTimePeriod.Night : AnalyticsTimePeriod.Day;
 }
 
 public sealed class AnalyticsObservation
