@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using TutorObservations.Web.Data.Administration;
 using TutorObservations.Web.Data.Audit;
 using TutorObservations.Web.Data.Mail;
 
@@ -26,6 +27,11 @@ public sealed record BulkResult(IReadOnlyList<BulkOutcome> Outcomes, string? Err
     public int CreatedCount => Outcomes.Count(o => o.Created);
 }
 
+// Queued is false when an email to this user was already waiting, so nothing new was queued.
+public sealed record QueuedEmail(ApplicationUser User, OutboxEmailKind Kind, bool Queued);
+
+public sealed record CreatedPasswordLink(ApplicationUser User, string Link);
+
 // How a new user gets their first password link (the form value on the Users pages).
 public static class LinkDelivery
 {
@@ -34,10 +40,12 @@ public static class LinkDelivery
 }
 
 // Adding staff accounts and getting them their one-time password link, one at a time or in bulk.
-// The Users pages call this; only DbInitializer creates accounts any other way. Pages that call it
-// are limited to Roles.Admins.
+// The Users pages call this; only DbInitializer creates accounts any other way. Who may do what comes
+// from UserAdministrationService, checked here on every call: only a GA or the Department Head can add
+// accounts, and only the Department Head can add, email or make a link for a Department Head account.
 public sealed class UserAccountService(
     UserManager<ApplicationUser> users,
+    UserAdministrationService administration,
     AccountAudit accountAudit,
     EmailOutbox outbox,
     IOptions<DataProtectionTokenProviderOptions> tokenOptions,
@@ -45,6 +53,7 @@ public sealed class UserAccountService(
     ILogger<UserAccountService> logger)
 {
     private const int MaxNameLength = 100; // ApplicationUser.DisplayName [MaxLength(100)]
+    private const string HeadOnly = "Only the Department Head can add Department Head accounts.";
 
     public bool EmailOn => outbox.On;
 
@@ -56,11 +65,29 @@ public sealed class UserAccountService(
     // No password yet: the user sets it with the one-time link (emailed, or copied by the admin).
     public async Task<CreateAccountResult> CreateAsync(NewAccount account, bool emailInvitation)
     {
+        UserAdminAccess access;
+        try
+        {
+            access = await administration.GetAccessAsync();
+        }
+        catch (UserAdministrationException ex)
+        {
+            return await RefuseAsync((account.Email ?? "").Trim(), ex.Message);
+        }
+        return await CreateAsync(account, emailInvitation, access);
+    }
+
+    private async Task<CreateAccountResult> CreateAsync(NewAccount account, bool emailInvitation, UserAdminAccess access)
+    {
         var email = (account.Email ?? "").Trim();
         var name = (account.DisplayName ?? "").Trim();
         if (!Roles.All.Contains(account.Role))
         {
             return await RefuseAsync(email, "Choose a valid role.");
+        }
+        if (!access.AssignableRoles.Contains(account.Role))
+        {
+            return await RefuseAsync(email, HeadOnly);
         }
         if (name.Length == 0)
         {
@@ -104,7 +131,7 @@ public sealed class UserAccountService(
         {
             try
             {
-                queued = await QueueEmailAsync(user, OutboxEmailKind.Invitation);
+                queued = await QueueAsync(user, OutboxEmailKind.Invitation);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -118,6 +145,23 @@ public sealed class UserAccountService(
     // What CreateBulkAsync would do with this text. Changes nothing.
     public async Task<BulkPreview> PreviewBulkAsync(string? text, string defaultRole)
     {
+        try
+        {
+            return await PreviewBulkAsync(text, defaultRole, await administration.GetAccessAsync());
+        }
+        catch (UserAdministrationException ex)
+        {
+            return new BulkPreview([], ex.Message);
+        }
+    }
+
+    private async Task<BulkPreview> PreviewBulkAsync(string? text, string defaultRole, UserAdminAccess access)
+    {
+        if (Roles.All.Contains(defaultRole) && !access.AssignableRoles.Contains(defaultRole))
+        {
+            return new BulkPreview([], HeadOnly + " Choose another role for lines without one.");
+        }
+
         // The email becomes the user name, so check it against what Identity will accept.
         var parsed = BulkAccountParser.Parse(text, defaultRole, users.Options.User.AllowedUserNameCharacters);
         if (parsed.Error is not null)
@@ -128,8 +172,9 @@ public sealed class UserAccountService(
         var rows = new List<BulkRow>(parsed.Rows.Count);
         foreach (var row in parsed.Rows)
         {
-            rows.Add(row.Ok && await users.FindByEmailAsync(row.Email) is not null
-                ? row with { Problems = ["Already has an account"] }
+            rows.Add(!row.Ok ? row
+                : !access.AssignableRoles.Contains(row.Role) ? row with { Problems = [HeadOnly] }
+                : await users.FindByEmailAsync(row.Email) is not null ? row with { Problems = ["Already has an account"] }
                 : row);
         }
         return new BulkPreview(rows, null);
@@ -140,7 +185,17 @@ public sealed class UserAccountService(
     // fails. An unexpected exception stops the run (see below) and the result says where.
     public async Task<BulkResult> CreateBulkAsync(string? text, string defaultRole, bool emailInvitations)
     {
-        var preview = await PreviewBulkAsync(text, defaultRole);
+        UserAdminAccess access;
+        try
+        {
+            access = await administration.GetAccessAsync();
+        }
+        catch (UserAdministrationException ex)
+        {
+            return new BulkResult([], ex.Message);
+        }
+
+        var preview = await PreviewBulkAsync(text, defaultRole, access);
         if (preview.Error is not null)
         {
             return new BulkResult([], preview.Error);
@@ -163,7 +218,7 @@ public sealed class UserAccountService(
 
             try
             {
-                var created = await CreateAsync(new NewAccount(row.DisplayName, row.Email, row.Role), emailInvitations);
+                var created = await CreateAsync(new NewAccount(row.DisplayName, row.Email, row.Role), emailInvitations, access);
                 outcomes.Add(new BulkOutcome(row, created.Succeeded, created.Error, created.InvitationQueued));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -182,9 +237,25 @@ public sealed class UserAccountService(
             : $"Stopped at line {stopped} after adding {added}. Paste the same list again and press Check: people already added will be skipped.");
     }
 
+    // Emails this user their link: an invitation if they never set a password, else a password link.
+    // Throws UserAdministrationException when the admin may not manage them or they are disabled, and
+    // InvalidOperationException when email is off: callers check EmailOn first.
+    public async Task<QueuedEmail> QueueEmailAsync(string userId)
+    {
+        var user = await administration.GetManagedUserAsync(userId, AuditActions.UserEmailQueued);
+        if (UserAdministrationService.IsDisabled(user))
+        {
+            var refusal = $"Enable {user.Email} before emailing them a password link.";
+            await accountAudit.UserAdminAsync(AuditActions.UserEmailQueued, user, $"{user.Email}: {refusal}", AuditOutcome.Refused);
+            throw new UserAdministrationException(refusal);
+        }
+
+        var kind = user.PasswordHash is null ? OutboxEmailKind.Invitation : OutboxEmailKind.PasswordLink;
+        return new QueuedEmail(user, kind, await QueueAsync(user, kind));
+    }
+
     // Returns false when the user already has an email waiting, so nothing new was queued.
-    // Throws when email is off: callers check EmailOn first.
-    public async Task<bool> QueueEmailAsync(ApplicationUser user, OutboxEmailKind kind)
+    private async Task<bool> QueueAsync(ApplicationUser user, OutboxEmailKind kind)
     {
         if (!await outbox.QueueAsync(user, kind))
         {
@@ -210,12 +281,14 @@ public sealed class UserAccountService(
     }
 
     // For an admin to copy and send by hand. The link is returned, never stored or logged.
-    public async Task<string> CreatePasswordLinkAsync(ApplicationUser user, Uri site)
+    // Throws UserAdministrationException when the admin may not manage this user.
+    public async Task<CreatedPasswordLink> CreatePasswordLinkAsync(string userId, Uri site)
     {
+        var user = await administration.GetManagedUserAsync(userId, AuditActions.UserResetLink);
         var link = PasswordLink.Build(site, await users.GeneratePasswordResetTokenAsync(user));
         await accountAudit.UserAdminAsync(AuditActions.UserResetLink, user,
             $"Made a one-time password link for {user.Email} (valid {LinkExpiry})");
-        return link;
+        return new CreatedPasswordLink(user, link);
     }
 
     private async Task<CreateAccountResult> RefuseAsync(string email, string error)

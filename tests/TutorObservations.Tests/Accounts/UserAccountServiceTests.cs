@@ -99,7 +99,8 @@ public class UserAccountServiceTests : IDisposable
     public async Task Emailing_a_password_link_queues_it_and_logs_who_asked()
     {
         var pat = await host.AddUserAsync("pat@kent.edu");
-        await Accounts.QueueEmailAsync(pat, OutboxEmailKind.PasswordLink);
+        Assert.True((await host.Users.AddPasswordAsync(pat, "Correct-Horse-9")).Succeeded);
+        await Accounts.QueueEmailAsync(pat.Id);
 
         Assert.Equal(OutboxEmailKind.PasswordLink, Assert.Single(host.Outbox()).Kind);
         var entry = Assert.Single(host.AuditEntries());
@@ -111,7 +112,7 @@ public class UserAccountServiceTests : IDisposable
     public async Task A_copied_link_resets_the_password_and_is_logged_without_the_link()
     {
         var pat = await host.AddUserAsync("pat@kent.edu");
-        var link = await Accounts.CreatePasswordLinkAsync(pat, new Uri("https://tutorobs.example/"));
+        var link = (await Accounts.CreatePasswordLinkAsync(pat.Id, new Uri("https://tutorobs.example/"))).Link;
 
         var token = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(link.Split("?code=")[1]));
         Assert.True((await host.Users.ResetPasswordAsync(pat, token, "Correct-Horse-9")).Succeeded);
@@ -125,6 +126,8 @@ public class UserAccountServiceTests : IDisposable
     [Fact]
     public async Task A_failed_role_assignment_leaves_no_account_behind()
     {
+        // Removing the GA role also takes it from the signed-in GA, so the Department Head does this.
+        host.CurrentUser.Actor = IdentityTestHost.Head;
         using (var db = host.Factory.CreateDbContext())
         {
             db.Roles.RemoveRange(db.Roles.Where(r => r.Name == Roles.GraduateAssistant));
@@ -175,8 +178,8 @@ public class UserAccountServiceTests : IDisposable
     {
         var pat = await host.AddUserAsync("pat@kent.edu");
 
-        Assert.True(await Accounts.QueueEmailAsync(pat, OutboxEmailKind.PasswordLink));
-        Assert.False(await Accounts.QueueEmailAsync(pat, OutboxEmailKind.PasswordLink));
+        Assert.True((await Accounts.QueueEmailAsync(pat.Id)).Queued);
+        Assert.False((await Accounts.QueueEmailAsync(pat.Id)).Queued);
 
         Assert.Single(host.Outbox());
         Assert.Single(host.AuditEntries());

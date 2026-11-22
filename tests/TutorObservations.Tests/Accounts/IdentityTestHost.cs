@@ -10,6 +10,7 @@ using TutorObservations.Tests.Audit;
 using TutorObservations.Tests.Mail;
 using TutorObservations.Web.Data;
 using TutorObservations.Web.Data.Accounts;
+using TutorObservations.Web.Data.Administration;
 using TutorObservations.Web.Data.Audit;
 using TutorObservations.Web.Data.Mail;
 
@@ -71,15 +72,32 @@ internal sealed class IdentityTestHost : IDisposable
         s.AddScoped<AccountAudit>();
         s.AddScoped<EmailOutbox>();
         s.AddScoped<EmailOutboxProcessor>();
+        s.AddScoped<UserAdministrationService>();
         s.AddScoped<UserAccountService>();
 
         services = s.BuildServiceProvider();
         usersScope = services.CreateScope();
 
-        using var db = Factory.CreateDbContext();
-        db.Database.EnsureCreated();
-        db.Roles.AddRange(Roles.All.Select(r => new IdentityRole(r) { NormalizedName = r.ToUpperInvariant() }));
-        db.SaveChanges();
+        using (var db = Factory.CreateDbContext())
+        {
+            db.Database.EnsureCreated();
+            db.Roles.AddRange(Roles.All.Select(r => new IdentityRole(r) { NormalizedName = r.ToUpperInvariant() }));
+            db.SaveChanges();
+        }
+
+        // UserAdministrationService re-reads the signed-in admin's account, so the actors must exist.
+        AddAccount(TestAudit.Ga.UserId!, TestAudit.Ga.UserName!, Roles.GraduateAssistant);
+        AddAccount(Head.UserId!, Head.UserName!, Roles.DepartmentHead);
+    }
+
+    // Sign in as this one with CurrentUser.Actor = IdentityTestHost.Head.
+    public static readonly AuditActor Head = new("user-head", "head@example.com", Roles.DepartmentHead);
+
+    private void AddAccount(string id, string email, string role)
+    {
+        var user = new ApplicationUser { Id = id, UserName = email, Email = email, EmailConfirmed = true, DisplayName = email };
+        Assert.True(Users.CreateAsync(user).GetAwaiter().GetResult().Succeeded);
+        Assert.True(Users.AddToRoleAsync(user, role).GetAwaiter().GetResult().Succeeded);
     }
 
     // Each call resolves from a new scope, as each request or worker pass does in the app, so no
