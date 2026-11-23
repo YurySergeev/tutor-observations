@@ -87,6 +87,11 @@ else
                         else
                         {
                             <div class="d-inline-flex gap-1 flex-wrap">
+                                @if (row.HasCalendarDownload)
+                                {
+                                    <a class="btn btn-sm btn-outline-primary" href="@CalendarDownloadEndpoints.DownloadPath(row.ObservationId)"
+                                       download data-enhance-nav="false" aria-label="@($"Add observation for {row.TutorName} to calendar")">Add to calendar</a>
+                                }
                                 <button type="button" class="btn btn-sm btn-success" disabled="@busy"
                                         @onclick="() => CompleteAsync(row)">Completed</button>
                                 <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@busy"

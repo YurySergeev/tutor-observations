@@ -10,6 +10,7 @@ using TutorObservations.Web.Data;
 using TutorObservations.Web.Data.Import;
 using TutorObservations.Web.Data.Mail;
 using TutorObservations.Web.Data.Reports;
+using TutorObservations.Web.Data.Scheduling;
 
 // "dotnet run -- import <workbook.xlsx> ..." loads the ASC Excel workbook instead of starting the web server.
 var importArgs = args.Length > 0 && args[0] == ImportCommand.Name ? args[1..] : null;
@@ -194,6 +195,7 @@ app.MapRazorComponents<App>()
 // Add additional endpoints required by the Identity /Account Razor components.
 app.MapAdditionalIdentityEndpoints();
 app.MapReportEndpoints();
+app.MapCalendarDownloads();
 app.MapHealthChecks("/healthz").AllowAnonymous();
 
 app.Run();

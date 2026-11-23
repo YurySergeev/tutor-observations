@@ -278,9 +278,41 @@
                                                                    OnConfirm="@(choice => CancelAsync(entry, choice.Kind, choice.Reason))" />
                                         </div>
                                     }
+                                    else if (reassigningObservationId == entry.ObservationId)
+                                    {
+                                        <form class="mt-3" @onsubmit="() => ReassignAsync(entry)" @onsubmit:preventDefault>
+                                            <label class="form-label" for="reassign-observer">New observer</label>
+                                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                                <select id="reassign-observer" class="form-select form-select-sm w-auto"
+                                                        @bind="newObserverId" disabled="@(claiming || reassignmentObservers.Count == 0)">
+                                                    <option value="">Choose an observer</option>
+                                                    @foreach (var observer in reassignmentObservers)
+                                                    {
+                                                        <option value="@observer.Id">@(string.IsNullOrWhiteSpace(observer.Name) ? observer.Initials : $"{observer.Name} ({observer.Initials})")</option>
+                                                    }
+                                                </select>
+                                                <button class="btn btn-sm btn-primary" type="submit" disabled="@(claiming || newObserverId is null)">Reassign</button>
+                                                <button class="btn btn-sm btn-outline-secondary" type="button" disabled="@claiming" @onclick="StopReassigning">Cancel</button>
+                                            </div>
+                                            @if (!claiming && reassignmentObservers.Count == 0)
+                                            {
+                                                <p class="text-secondary small mb-0 mt-2">No other eligible observers are available to select.</p>
+                                            }
+                                        </form>
+                                    }
                                     else
                                     {
-                                        <div class="mt-3">
+                                        <div class="mt-3 d-flex flex-wrap gap-2">
+                                            @if (entry.HasCalendarDownload)
+                                            {
+                                                <a class="btn btn-sm btn-outline-primary" href="@CalendarDownloadEndpoints.DownloadPath(entry.ObservationId)"
+                                                   download data-enhance-nav="false" aria-label="@($"Add observation for {entry.TutorName} to calendar")">Add to calendar</a>
+                                            }
+                                            @if (isAdmin && entry.ReassignableSessionId is not null)
+                                            {
+                                                <button class="btn btn-sm btn-outline-primary" type="button" disabled="@claiming"
+                                                        @onclick="() => StartReassigningAsync(entry)">Reassign to&hellip;</button>
+                                            }
                                             <RadzenButton Text="Cancel observation" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Outlined"
                                                           Size="ButtonSize.Small" Disabled="@claiming"
                                                           Click="@(() => StartCancelling(entry))" />
@@ -337,6 +369,9 @@
     private int observerId;
     private bool isAdmin;
     private int? cancellingObservationId;
+    private int? reassigningObservationId;
+    private int? newObserverId;
+    private IReadOnlyList<ReassignmentObserver> reassignmentObservers = [];
     private int? confirmingSessionId;
     private bool claiming;
     private bool claimFailed;
@@ -365,7 +400,7 @@
         }
 
         observerId = id;
-        // Decides which entries show "Cancel observation"; SchedulingService checks it again.
+        // Decides which actions to show. SchedulingService checks permissions for changes.
         isAdmin = auth.User.IsInRole(Roles.GraduateAssistant) || auth.User.IsInRole(Roles.DepartmentHead);
         await LoadEvents();
     }
@@ -405,6 +440,7 @@
         selectedKey = null;
         confirmingSessionId = null;
         cancellingObservationId = null;
+        StopReassigning();
         try
         {
             var endTicks = GridStartTicks + WeekCount * 7L * TimeSpan.TicksPerDay;
@@ -481,6 +517,7 @@
         selectedKey = key;
         confirmingSessionId = null;
         cancellingObservationId = null;
+        StopReassigning();
         claimMessage = null;
         openDayDialog = true;
     }
@@ -491,8 +528,77 @@
 
     private void StartCancelling(ObservationCalendarEntry entry)
     {
+        StopReassigning();
         claimMessage = null;
         cancellingObservationId = entry.ObservationId;
+    }
+
+    private async Task StartReassigningAsync(ObservationCalendarEntry entry)
+    {
+        if (claiming || !isAdmin || entry.ReassignableSessionId is null) return;
+        claiming = true;
+        claimMessage = null;
+        cancellingObservationId = null;
+        try
+        {
+            var observers = await Scheduling.ListReassignmentObserversAsync(Clock.GetLocalNow().DateTime);
+            reassignmentObservers = observers.Where(o => o.Id != entry.ProgramAssistantId).ToList();
+            reassigningObservationId = entry.ObservationId;
+            newObserverId = null;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Could not load reassignment choices for observation {ObservationId}.", entry.ObservationId);
+            claimFailed = true;
+            claimMessage = "Could not load observers. Try again.";
+        }
+        finally
+        {
+            claiming = false;
+        }
+    }
+
+    private void StopReassigning()
+    {
+        reassigningObservationId = null;
+        newObserverId = null;
+        reassignmentObservers = [];
+    }
+
+    private async Task ReassignAsync(ObservationCalendarEntry entry)
+    {
+        if (claiming || !isAdmin || entry.ReassignableSessionId is not { } sessionId ||
+            newObserverId is not { } targetId || reassigningObservationId != entry.ObservationId) return;
+        var observer = reassignmentObservers.FirstOrDefault(o => o.Id == targetId);
+        if (observer is null) return;
+
+        claiming = true;
+        claimMessage = null;
+        try
+        {
+            var result = await Scheduling.ReassignAsync(sessionId, targetId, Clock.GetLocalNow().DateTime,
+                expectedObservationId: entry.ObservationId, expectedObserverId: entry.ProgramAssistantId);
+            claimFailed = !result.Success;
+            if (!result.Success)
+            {
+                claimMessage = result.Error;
+                return;
+            }
+
+            var name = string.IsNullOrWhiteSpace(observer.Name) ? observer.Initials : observer.Name;
+            claimMessage = $"Reassigned {entry.TutorName}'s observation to {name}.";
+            await LoadEvents();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Could not reassign observation {ObservationId}.", entry.ObservationId);
+            claimFailed = true;
+            claimMessage = "Could not reassign this observation. Refresh the calendar and try again.";
+        }
+        finally
+        {
+            claiming = false;
+        }
     }
 
     private async Task CancelAsync(ObservationCalendarEntry entry, CancelKind kind, string? reason)
