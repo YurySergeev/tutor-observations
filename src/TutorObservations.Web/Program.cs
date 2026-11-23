@@ -116,6 +116,8 @@ builder.Services.AddScoped<TutorObservations.Web.Data.Scheduling.SchedulingServi
 builder.Services.AddScoped<TutorObservations.Web.Data.Scheduling.AvailabilityService>();
 builder.Services.AddScoped<TutorObservations.Web.Data.Reports.ReportService>();
 builder.Services.AddScoped<TutorObservations.Web.Data.Statistics.StatisticsService>();
+builder.Services.AddScoped<TutorObservations.Web.Data.Analytics.AnalyticsService>();
+builder.Services.AddScoped<Radzen.TooltipService>();
 builder.Services.AddScoped<TutorObservations.Web.Data.Home.MyDayService>();
 builder.Services.AddScoped<TutorObservations.Web.Data.Tracking.TutorSearchService>();
 

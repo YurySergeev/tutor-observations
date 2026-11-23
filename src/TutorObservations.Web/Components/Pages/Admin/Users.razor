@@ -186,21 +186,18 @@
 
     private Task AddUserAsync() => RunAsync(async () =>
     {
-        var user = await Administration.CreateAsync(NewUser.DisplayName, NewUser.Email, NewUser.Role);
         var byEmail = Accounts.EmailOn && NewUser.Delivery == LinkDelivery.Email;
-        var queued = false;
-        if (byEmail)
+        var result = await Accounts.CreateAsync(new NewAccount(NewUser.DisplayName, NewUser.Email, NewUser.Role), byEmail);
+        if (result.User is not { } user)
         {
-            try { queued = await Accounts.QueueEmailAsync(user, OutboxEmailKind.Invitation); }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                Log.LogWarning("Could not queue the invitation email ({ExceptionType})", ex.GetType().Name);
-            }
+            errorMessage = result.Error;
+            return;
         }
-        if (queued)
+        if (result.InvitationQueued)
             statusMessage = $"Added {user.DisplayName} as {Roles.DisplayName(NewUser.Role)} and queued their invitation email.";
         else
         {
+            // Copy chosen, or the email could not be queued: show the link to send by hand.
             await CreatePasswordLinkAsync(user.Id);
             statusMessage = byEmail
                 ? $"Added {user.DisplayName} as {Roles.DisplayName(NewUser.Role)}. The invitation email could not be queued, so send this link by hand."
@@ -245,28 +242,30 @@
 
     private async Task CreatePasswordLinkAsync(string id)
     {
-        var link = await Administration.CreatePasswordLinkAsync(id);
-        passwordLink = PasswordLink.Build(new Uri(NavigationManager.BaseUri), link.Token);
-        passwordLinkFor = link.Email;
+        var created = await Accounts.CreatePasswordLinkAsync(id, new Uri(NavigationManager.BaseUri));
+        passwordLink = created.Link;
+        passwordLinkFor = created.User.Email;
     }
 
+    // Someone who never set a password gets the invitation again, not "set a new password".
     private async Task QueueEmailAsync(string id)
     {
-        var user = await Administration.GetEmailRecipientAsync(id);
-        var kind = user.PasswordHash is null ? OutboxEmailKind.Invitation : OutboxEmailKind.PasswordLink;
-        var what = kind == OutboxEmailKind.Invitation ? "an invitation email" : "a password link email";
-        try
-        {
-            statusMessage = await Accounts.QueueEmailAsync(user, kind)
-                ? $"Queued {what} to {user.Email}."
-                : $"An email to {user.Email} is already waiting to be sent.";
-        }
-        catch (InvalidOperationException) when (!Accounts.EmailOn)
+        if (!Accounts.EmailOn)
         {
             errorMessage = "Email is off. Use Show password link instead.";
+            return;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        try
         {
+            var email = await Accounts.QueueEmailAsync(id);
+            var what = email.Kind == OutboxEmailKind.Invitation ? "an invitation email" : "a password link email";
+            statusMessage = email.Queued
+                ? $"Queued {what} to {email.User.Email}."
+                : $"An email to {email.User.Email} is already waiting to be sent.";
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or UserAdministrationException))
+        {
+            Log.LogWarning("Could not queue the email ({ExceptionType})", ex.GetType().Name);
             errorMessage = "Could not queue the email. Try again, or use Show password link.";
         }
     }
@@ -277,7 +276,7 @@
         var result = new List<UserRow>(users.Count);
         foreach (var user in users)
             result.Add(new(user.Id, string.IsNullOrEmpty(user.DisplayName) ? user.Email ?? "" : user.DisplayName,
-                user.Email ?? "", await UserManager.GetRolesAsync(user), user.LockoutEnd is { } end && end > DateTimeOffset.UtcNow.AddYears(50), user.PasswordHash is not null));
+                user.Email ?? "", await UserManager.GetRolesAsync(user), UserAdministrationService.IsDisabled(user), user.PasswordHash is not null));
         rows = result;
         if (Accounts.EmailOn)
         {

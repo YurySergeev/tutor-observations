@@ -343,35 +343,71 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
 
     // The saved form of this tutor's observation, or a new one pre-filled from it. An id that is not
     // this tutor's, or none, gives a blank form for a new observation (ObservationId null).
+    // PreviousGoal is the goal from this tutor's latest submitted observation before this one.
     public async Task<LoadedForm> LoadFormAsync(int tutorId, int? observationId, CancellationToken ct = default)
     {
-        if (observationId is not int id)
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+
+        Observation? observation = null;
+
+        if (observationId is int id)
         {
-            return new LoadedForm(null, new ObservationForm());
+            observation = await db.Observations
+                .Include(o => o.Location)
+                .Include(o => o.Form).ThenInclude(f => f!.Scores)
+                .Include(o => o.Form).ThenInclude(f => f!.Tasks)
+                .FirstOrDefaultAsync(o => o.ObservationId == id && o.TutorId == tutorId, ct);
+
+            if (observation is null)
+            {
+                return new LoadedForm(null, new ObservationForm());
+            }
         }
 
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var observation = await db.Observations
-            .Include(o => o.Location)
-            .Include(o => o.Form).ThenInclude(f => f!.Scores)
-            .Include(o => o.Form).ThenInclude(f => f!.Tasks)
-            .FirstOrDefaultAsync(o => o.ObservationId == id && o.TutorId == tutorId, ct);
+        var previousGoal = await PreviousGoalAsync(db, tutorId, observation, ct);
 
         if (observation is null)
         {
-            return new LoadedForm(null, new ObservationForm());
+            return new LoadedForm(null, new ObservationForm(), PreviousGoal: previousGoal);
         }
+
         if (observation.Form is { } existing)
         {
             existing.Scores = existing.Scores.ToList();
             existing.Tasks = existing.Tasks.ToList();
-            return new LoadedForm(id, existing);
+            return new LoadedForm(observation.ObservationId, existing, observation.MeetingType, previousGoal);
         }
-        return new LoadedForm(id, new ObservationForm
+
+        return new LoadedForm(observation.ObservationId, new ObservationForm
         {
             ObservedAt = observation.ScheduledDate,
             Location = observation.Location?.Name ?? "",
-        });
+        }, observation.MeetingType, previousGoal);
+    }
+
+    // The tutor's latest submitted observation in the same semester, before this one. "This one" is
+    // the observation being edited, or a new observation in the current semester. Numbers are per
+    // semester, and only given on submit, so a scheduled Observation 2 still finds Observation 1.
+    private async Task<PreviousGoal?> PreviousGoalAsync(ApplicationDbContext db, int tutorId, Observation? observation,
+        CancellationToken ct)
+    {
+        var semesterId = observation is null ? await CurrentSemesterIdAsync(ct) : observation.SemesterId;
+        var thisId = observation?.ObservationId;
+        var thisNumber = observation?.ObservationNumber;
+
+        return await db.Observations
+            .AsNoTracking()
+            .Where(o => o.TutorId == tutorId
+                && o.SemesterId == semesterId
+                && o.ObservationId != thisId
+                && o.Status == ObservationStatus.Completed
+                && o.ObservationNumber != null
+                && (thisNumber == null || o.ObservationNumber < thisNumber)
+                && o.Form != null
+                && o.Form.Status == FormStatus.Submitted)
+            .OrderByDescending(o => o.ObservationNumber)
+            .Select(o => new PreviousGoal(o.Form!.Goal, o.Form.ActionStep1, o.Form.ActionStep2))
+            .FirstOrDefaultAsync(ct);
     }
 
     // Saves a draft or submits the form. With no observation id, the first save creates a new
@@ -379,7 +415,8 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
     // person's My Schedule). Submitting completes it and numbers it (ObservationNumbering).
     // Recorded as a draft save or a submit, with which observation; never the written feedback.
     public async Task<SavedForm> SaveFormAsync(int tutorId, int? observationId, ObservationForm form, string status,
-        string? userId, string? userName, int? observerProgramAssistantId, bool dropIn = false, CancellationToken ct = default)
+    string? userId, string? userName, int? observerProgramAssistantId, bool dropIn = false,
+    CancellationToken ct = default, MeetingType? meetingType = null)
     {
         var action = status == FormStatus.Submitted ? AuditActions.FormSubmit : AuditActions.FormSaveDraft;
         string tutorName;
@@ -392,13 +429,13 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
 
         SavedForm? saved = null;
         await AuditedAsync(action, $"Form for {tutorName}", observationId, async () =>
-            saved = await SaveFormCoreAsync(tutorId, tutorName, observationId, form, status, userId, userName, observerProgramAssistantId, dropIn, action, ct),
+            saved = await SaveFormCoreAsync(tutorId, tutorName, observationId, form, status, userId, userName, observerProgramAssistantId, dropIn, meetingType, action, ct),
             nameof(Observation));
         return saved!;
     }
 
     private async Task<SavedForm> SaveFormCoreAsync(int tutorId, string tutorName, int? observationId, ObservationForm form, string status,
-        string? userId, string? userName, int? observerProgramAssistantId, bool dropIn, string action, CancellationToken ct)
+        string? userId, string? userName, int? observerProgramAssistantId, bool dropIn, MeetingType? meetingType, string action, CancellationToken ct)
     {
         if (status == FormStatus.Submitted && form.ObservedAt is null)
         {
@@ -425,6 +462,8 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             };
             db.Observations.Add(observation);
         }
+
+        observation.MeetingType = meetingType ?? observation.MeetingType;
 
         if (status == FormStatus.Submitted)
         {
