@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 using TutorObservations.Web.Data.Audit;
 using TutorObservations.Web.Data.Tracking;
@@ -5,6 +6,7 @@ using TutorObservations.Web.Data.Tracking;
 namespace TutorObservations.Web.Data.Scheduling;
 
 public sealed record SchedulingResult(bool Success, string? Error);
+public sealed record ReassignmentObserver(int Id, string Name, string Initials);
 
 // Why an observation is being cancelled. Nothing extra is stored: afterwards the two are told apart
 // by the linked appointment, which stays Scheduled when released and is Canceled otherwise.
@@ -29,7 +31,10 @@ public sealed record MyObservationRow(
     DateTime? CompletedDate,
     string? Notes,
     bool IsOverdue,
-    bool AppointmentCancelled);
+    bool AppointmentCancelled)
+{
+    public bool HasCalendarDownload { get; init; }
+}
 
 // One appointment as the scheduling board shows it, already judged for the signed-in observer.
 // TutorStatus, CompletedCount and Priority describe the tutor in the appointment's own semester.
@@ -57,7 +62,8 @@ public sealed record SessionRow(
 // The only thing that writes scheduling state. Every decision comes from SchedulingRules;
 // this adds the database reads the rules need and settles races with the filtered unique indexes.
 // Every claim, cancel, reassign and close is written to the audit log, refusals included.
-public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, SemesterService semesters, AuditLog audit)
+public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, SemesterService semesters,
+    AuditLog audit, ICurrentUser currentUser)
 {
     public async Task<SchedulingResult> ClaimAsync(int sessionId, int programAssistantId, DateTime now)
     {
@@ -349,52 +355,125 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
         }
     }
 
-    // GA and Dept Head only; the caller enforces that. Rule 8 is re-run for the new observer,
-    // because moving an observation can put someone in two rooms at once just as a claim can.
-    public async Task<SchedulingResult> ReassignAsync(int sessionId, int newProgramAssistantId, DateTime now)
+    public async Task<IReadOnlyList<ReassignmentObserver>> ListReassignmentObserversAsync(DateTime now)
     {
+        var actor = await currentUser.GetAsync();
         await using var db = await factory.CreateDbContextAsync();
+        if (!await CanReassignAsync(db, actor, now)) return [];
 
-        var observation = await db.Observations
-            .Include(o => o.TutoringSession)
-            .Include(o => o.Tutor)
-            .FirstOrDefaultAsync(o => o.TutoringSessionId == sessionId && o.Status == ObservationStatus.Scheduled);
+        var candidates = await StaffObservers(db).OrderBy(p => p.LastName).ThenBy(p => p.FirstName)
+            .ThenBy(p => p.Initials).ToListAsync();
+        return candidates.Where(p => !IsDisabled(p.LockoutEnd, now))
+            .Select(p => new ReassignmentObserver(p.Id, $"{p.FirstName} {p.LastName}".Trim(), p.Initials))
+            .ToList();
+    }
 
-        if (observation?.TutoringSession is not { } session)
+    // Re-read the account, appointment and target inside the same transaction as the assignment.
+    public async Task<SchedulingResult> ReassignAsync(int sessionId, int newProgramAssistantId, DateTime now,
+        int? expectedObservationId = null, int? expectedObserverId = null)
+    {
+        var actor = await currentUser.GetAsync();
+        await using var db = await factory.CreateDbContextAsync();
+        return await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
-            return await RefuseAsync(AuditActions.ObservationReassign, $"Appointment {sessionId}",
-                "There is no scheduled observation on this appointment.", "TutoringSession", sessionId);
-        }
-        var what = Describe(observation);
+            db.ChangeTracker.Clear();
+            await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
 
-        var clash = await db.Observations.AnyAsync(o =>
-            o.ProgramAssistantId == newProgramAssistantId
-            && o.Status == ObservationStatus.Scheduled
-            && o.TutoringSessionId != sessionId
-            && o.TutoringSession != null
-            && o.TutoringSession.StartsAt < session.EndsAt
-            && session.StartsAt < o.TutoringSession.EndsAt);
+            if (!await CanReassignAsync(db, actor, now))
+                return await Refused($"Appointment {sessionId}", "Only a Graduate Assistant or Department Head can reassign observations.",
+                    nameof(TutoringSession), sessionId);
 
-        if (clash)
+            var observation = await db.Observations
+                .Include(o => o.TutoringSession)
+                .Include(o => o.Tutor)
+                .FirstOrDefaultAsync(o => o.TutoringSessionId == sessionId && o.Status == ObservationStatus.Scheduled
+                    && (expectedObservationId == null ||
+                        (o.ObservationId == expectedObservationId && o.ProgramAssistantId == expectedObserverId)));
+
+            if (observation?.TutoringSession is not { Status: SessionStatus.Scheduled } session)
+                return await Refused($"Appointment {sessionId}", "This claim changed or is no longer scheduled. Refresh the calendar.",
+                    nameof(TutoringSession), sessionId);
+
+            var what = Describe(observation);
+            if (observation.ProgramAssistantId == newProgramAssistantId)
+                return await Refused(what, "This observation is already assigned to that observer.",
+                    nameof(Observation), observation.ObservationId);
+
+            var recipient = await StaffObservers(db).SingleOrDefaultAsync(p => p.Id == newProgramAssistantId);
+            if (recipient is null || IsDisabled(recipient.LockoutEnd, now))
+                return await Refused(what, "Choose an observer with an active staff account.",
+                    nameof(Observation), observation.ObservationId);
+
+            var clash = await db.Observations.AnyAsync(o =>
+                o.ProgramAssistantId == newProgramAssistantId && o.Status == ObservationStatus.Scheduled
+                && o.TutoringSessionId != sessionId && o.TutoringSession != null
+                && o.TutoringSession.StartsAt < session.EndsAt && session.StartsAt < o.TutoringSession.EndsAt);
+            if (clash)
+                return await Refused(what, "That observer already has an observation at this time.",
+                    nameof(Observation), observation.ObservationId);
+
+            var from = await db.ProgramAssistants.Where(p => p.ProgramAssistantId == observation.ProgramAssistantId)
+                .Select(p => p.Initials).SingleOrDefaultAsync();
+            observation.ProgramAssistantId = recipient.Id;
+            await audit.AddAsync(db, new AuditRecord(AuditActions.ObservationReassign,
+                $"Reassigned {what} from {from ?? "nobody"} to {recipient.Initials}",
+                EntityType: nameof(Observation), EntityId: observation.ObservationId.ToString(),
+                Details: AuditDetails.Changes(("Observer", from, recipient.Initials))), actor);
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+            return new SchedulingResult(true, null);
+
+            async Task<SchedulingResult> Refused(string description, string reason, string entityType, int entityId)
+            {
+                await audit.AddAsync(db, new AuditRecord(AuditActions.ObservationReassign, $"{description}: {reason}",
+                    AuditOutcome.Refused, entityType, entityId.ToString()), actor);
+                await db.SaveChangesAsync();
+                await transaction.CommitAsync();
+                return new SchedulingResult(false, reason);
+            }
+        });
+    }
+
+    private static async Task<bool> CanReassignAsync(ApplicationDbContext db, AuditActor actor, DateTime now)
+    {
+        if (actor.UserId is not { } userId) return false;
+        // Use saved role membership, since an open circuit can still have an older sign-in identity.
+        var admin = await db.Users.Where(u => u.Id == userId &&
+                (from membership in db.UserRoles
+                 join role in db.Roles on membership.RoleId equals role.Id
+                 where membership.UserId == u.Id && (role.Name == Roles.GraduateAssistant || role.Name == Roles.DepartmentHead)
+                 select role.Id).Any())
+            .Select(u => new { u.LockoutEnd }).SingleOrDefaultAsync();
+        return admin is not null && !IsDisabled(admin.LockoutEnd, now);
+    }
+
+    private static IQueryable<StaffObserver> StaffObservers(ApplicationDbContext db) =>
+        from observer in db.ProgramAssistants
+        join account in db.Users on observer.ApplicationUserId equals account.Id
+        where (from membership in db.UserRoles
+               join role in db.Roles on membership.RoleId equals role.Id
+               where membership.UserId == account.Id && Roles.All.Contains(role.Name!)
+               select role.Id).Any()
+        select new StaffObserver
         {
-            return await RefuseAsync(AuditActions.ObservationReassign, what,
-                "That observer already has an observation at this time.", nameof(Observation), observation.ObservationId);
-        }
+            Id = observer.ProgramAssistantId,
+            FirstName = observer.FirstName,
+            LastName = observer.LastName,
+            Initials = observer.Initials,
+            LockoutEnd = account.LockoutEnd,
+        };
 
-        var initials = await db.ProgramAssistants
-            .Where(p => p.ProgramAssistantId == observation.ProgramAssistantId || p.ProgramAssistantId == newProgramAssistantId)
-            .ToDictionaryAsync(p => p.ProgramAssistantId, p => p.Initials);
-        var from = observation.ProgramAssistantId is int old ? initials.GetValueOrDefault(old) : null;
-        var to = initials.GetValueOrDefault(newProgramAssistantId);
+    // Users disables accounts with an indefinite lockout. A temporary sign-in lockout is not a disable.
+    private static bool IsDisabled(DateTimeOffset? end, DateTime now) =>
+        end is { } lockedUntil && lockedUntil.UtcDateTime > now.AddYears(50);
 
-        observation.ProgramAssistantId = newProgramAssistantId;
-        await audit.AddAsync(db, new AuditRecord(AuditActions.ObservationReassign,
-            $"Reassigned {what} from {from ?? "nobody"} to {to ?? "observer " + newProgramAssistantId}",
-            EntityType: nameof(Observation), EntityId: observation.ObservationId.ToString(),
-            Details: AuditDetails.Changes(("Observer", from, to))));
-        await db.SaveChangesAsync();
-
-        return new SchedulingResult(true, null);
+    private sealed class StaffObserver
+    {
+        public int Id { get; init; }
+        public required string FirstName { get; init; }
+        public required string LastName { get; init; }
+        public required string Initials { get; init; }
+        public DateTimeOffset? LockoutEnd { get; init; }
     }
 
     // Everything this observer owns, scheduled first and then finished work, most recent first.
@@ -429,7 +508,12 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
                                && (o.TutoringSession?.EndsAt ?? startsAt) is { } ends
                                && ends < now,
                     AppointmentCancelled: o.Status == ObservationStatus.Canceled
-                                          && o.TutoringSession?.Status == SessionStatus.Canceled);
+                                          && o.TutoringSession?.Status == SessionStatus.Canceled)
+                {
+                    HasCalendarDownload = o.TutoringSession is { } session
+                        && ObservationCalendarFile.IsActiveClaim(o.Status, o.ProgramAssistantId, session.Status)
+                        && ObservationCalendarFile.GetUtcTimes(session.StartsAt, session.EndsAt) is not null,
+                };
             })
             // Scheduled soonest-first so the next thing to do is at the top; finished newest-first.
             .OrderBy(r => r.Status == ObservationStatus.Scheduled ? 0 : 1)

@@ -21,6 +21,8 @@ public sealed record ObservationCalendarEntry(
     public string? Notes { get; init; }
     // False for workbook history, which has no imported appointment behind it.
     public bool HasAppointment { get; init; }
+    public bool HasCalendarDownload { get; init; }
+    public int? ReassignableSessionId { get; init; }
     // Cancelled because the appointment itself was (student or tutor), so nobody can claim it.
     public bool AppointmentCancelled { get; init; }
     // Cancelled by the observer, and the appointment is still free (SchedulingRules.IsUpForGrabs).

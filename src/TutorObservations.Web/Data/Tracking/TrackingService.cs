@@ -30,7 +30,9 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
                 // The appointment behind the observation, to tell a released claim from a cancelled
                 // appointment and to see whether a released one is still free.
                 SessionStatus = o.TutoringSession != null ? o.TutoringSession.Status : null,
+                o.TutoringSessionId,
                 SessionStartsAt = o.TutoringSession != null ? (DateTime?)o.TutoringSession.StartsAt : null,
+                SessionEndsAt = o.TutoringSession != null ? (DateTime?)o.TutoringSession.EndsAt : null,
                 SessionHasLiveObservation = o.TutoringSessionId != null && db.Observations.Any(live =>
                     live.TutoringSessionId == o.TutoringSessionId && live.Status == ObservationStatus.Scheduled),
                 TutorStatus = o.Tutor.Status,
@@ -44,7 +46,8 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
                 o.Status, o.ObservationNumber,
                 Date = o.Status == ObservationStatus.Completed
                     ? o.CompletedDate ?? (o.Form != null ? o.Form.ObservedAt : null) ?? o.ScheduledDate
-                    : o.ScheduledDate,
+                    : o.Status == ObservationStatus.Scheduled && o.TutoringSession != null
+                        ? o.TutoringSession.StartsAt : o.ScheduledDate,
                 ObservedAt = o.Form != null ? o.Form.ObservedAt : null,
                 FormObserver = o.Form != null ? o.Form.ObserverName : null,
                 FormLocation = o.Form != null ? o.Form.Location : null,
@@ -82,6 +85,11 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
                 ProgramAssistantId = o.ProgramAssistantId,
                 Notes = o.Notes,
                 HasAppointment = o.SessionStatus is not null,
+                ReassignableSessionId = o.Status == ObservationStatus.Scheduled && o.SessionStatus == SessionStatus.Scheduled
+                    ? o.TutoringSessionId : null,
+                HasCalendarDownload = ObservationCalendarFile.IsActiveClaim(o.Status, o.ProgramAssistantId, o.SessionStatus)
+                    && o.SessionStartsAt is { } start && o.SessionEndsAt is { } end
+                    && ObservationCalendarFile.GetUtcTimes(start, end) is not null,
                 AppointmentCancelled = o.Status == ObservationStatus.Canceled
                                        && o.SessionStatus == SessionStatus.Canceled,
                 // Same definition as Find a Session. This entry is itself the cancelled observation.
