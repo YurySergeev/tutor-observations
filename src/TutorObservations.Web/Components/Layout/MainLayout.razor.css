@@ -53,6 +53,9 @@ main {
     }
 
     .sidebar {
+        z-index: 20;
+        display: flex;
+        flex-direction: column;
         width: 250px;
         height: 100vh;
         position: sticky;

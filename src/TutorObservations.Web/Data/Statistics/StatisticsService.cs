@@ -4,7 +4,7 @@ using TutorObservations.Web.Data.Tracking;
 
 namespace TutorObservations.Web.Data.Statistics;
 
-// Loads the current semester and hands it to SemesterStatistics. The roster rows come from
+// Loads the selected semester (current by default) and hands it to SemesterStatistics. The roster rows come from
 // TrackingService, so the page counts exactly the tutors and dates the lookup grid shows.
 public sealed class StatisticsService(
     IDbContextFactory<ApplicationDbContext> factory,
@@ -14,17 +14,23 @@ public sealed class StatisticsService(
 {
     // Null when no semester exists yet. The per-observer figures are for GA and Dept Head only:
     // the caller says whether the signed-in user is one, and without it none are returned.
-    public async Task<SemesterStatisticsResult?> GetAsync(bool includeObservers, CancellationToken ct = default)
+    public Task<SemesterStatisticsResult?> GetAsync(bool includeObservers, CancellationToken ct = default) =>
+        GetAsync(includeObservers, semesterId: null, ct);
+
+    public async Task<SemesterStatisticsResult?> GetAsync(bool includeObservers, int? semesterId, CancellationToken ct = default)
     {
-        if (await semesters.CurrentAsync(ct) is not { } semester)
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var semester = semesterId is { } selectedId
+            ? await db.Semesters.AsNoTracking().FirstOrDefaultAsync(s => s.SemesterId == selectedId, ct)
+            : await semesters.CurrentAsync(ct);
+        if (semester is null)
         {
             return null;
         }
 
         var now = clock.GetLocalNow().DateTime;
-        var rows = await tracking.GetRowsAsync(ct);
+        var rows = await tracking.GetRowsForSemesterAsync(semester.SemesterId, ct);
 
-        await using var db = await factory.CreateDbContextAsync(ct);
         var observations = await db.Observations.AsNoTracking()
             .Where(o => o.SemesterId == semester.SemesterId)
             .Select(o => new
@@ -40,7 +46,9 @@ public sealed class StatisticsService(
         // Appointments, not observations: one that was released twice is still one to pick up.
         var released = await db.TutoringSessions.AsNoTracking()
             .Where(s => s.Status == SessionStatus.Scheduled && s.StartsAt > now)
-            .Where(s => db.Observations.Any(o => o.TutoringSessionId == s.Id && o.Status == ObservationStatus.Canceled))
+            .Where(s => s.StartsAt >= semester.StartDate.Date && s.StartsAt.Date <= semester.EndDate.Date)
+            .Where(s => db.Observations.Any(o => o.TutoringSessionId == s.Id
+                && o.SemesterId == semester.SemesterId && o.Status == ObservationStatus.Canceled))
             .Select(s => new
             {
                 s.Status, s.StartsAt,

@@ -15,15 +15,20 @@ public class ReportService(IDbContextFactory<ApplicationDbContext> factory, Trac
 {
     private const string DateFormat = "M/d/yyyy";
 
-    public async Task<List<string[]>> TutorProgressAsync(CancellationToken ct = default)
+    public Task<List<string[]>> TutorProgressAsync(CancellationToken ct = default) =>
+        TutorProgressAsync(semesterId: null, ct);
+
+    public async Task<List<string[]>> TutorProgressAsync(int? semesterId, CancellationToken ct = default)
     {
+        var semester = await GetSemesterAsync(semesterId, ct)
+            ?? throw new InvalidOperationException("That semester could not be found.");
         List<string[]> rows =
         [
             ["#", "Last Name", "First Name", "Kent Username", "Status",
              "Observation 1", "Observation 2", "Completed", "Staff Notes"],
         ];
 
-        foreach (var t in await tracking.GetRowsAsync(ct))
+        foreach (var t in await tracking.GetRowsForSemesterAsync(semester.SemesterId, ct))
         {
             rows.Add([
                 t.Number.ToString(),
@@ -43,18 +48,21 @@ public class ReportService(IDbContextFactory<ApplicationDbContext> factory, Trac
             ]);
         }
 
-        await RecordDownloadAsync("tutor progress", rows.Count - 1, ct);
+        await RecordDownloadAsync("tutor progress", semester, rows.Count - 1, ct);
         return rows;
     }
 
-    // The current semester only, matching the page text and the file name.
-    public async Task<List<string[]>> ObservationDetailAsync(CancellationToken ct = default)
+    public Task<List<string[]>> ObservationDetailAsync(CancellationToken ct = default) =>
+        ObservationDetailAsync(semesterId: null, ct);
+
+    public async Task<List<string[]>> ObservationDetailAsync(int? semesterId, CancellationToken ct = default)
     {
-        var semesterId = (await semesters.CurrentAsync(ct))?.SemesterId;
+        var semester = await GetSemesterAsync(semesterId, ct)
+            ?? throw new InvalidOperationException("That semester could not be found.");
         await using var db = await factory.CreateDbContextAsync(ct);
 
         var observations = await db.Observations.AsNoTracking()
-            .Where(o => o.SemesterId == semesterId)
+            .Where(o => o.SemesterId == semester.SemesterId)
             .Include(o => o.Tutor)
             .Include(o => o.ProgramAssistant)
             .Include(o => o.Location)
@@ -66,7 +74,7 @@ public class ReportService(IDbContextFactory<ApplicationDbContext> factory, Trac
         [
             ["Tutor Last Name", "Tutor First Name", "Kent Username", "Observation Number", "Status",
              "Scheduled Date", "Scheduled Time", "Completed Date", "Observer", "Observer Initials",
-             "Location", "Post-Observation Meeting", "Form Status", "Appointment Type", "Notes"],
+             "Location", "Post-Observation Meeting", "Form Status", "Appointment Type", "Meeting Type", "Notes"],
         ];
 
         foreach (var o in observations)
@@ -93,24 +101,38 @@ public class ReportService(IDbContextFactory<ApplicationDbContext> factory, Trac
                     AppointmentType.DropIn => "Drop-in",
                     _ => "",
                 },
+                o.MeetingType switch
+                {
+                    MeetingType.InPerson => "In person",
+                    MeetingType.Virtual => "Virtual",
+                    _ => "",
+                },
                 o.Notes ?? "",
             ]);
         }
 
-        await RecordDownloadAsync("observation detail", rows.Count - 1, ct);
+        await RecordDownloadAsync("observation detail", semester, rows.Count - 1, ct);
         return rows;
     }
 
-    private async Task RecordDownloadAsync(string report, int rowCount, CancellationToken ct)
+    private async Task RecordDownloadAsync(string report, Semester semester, int rowCount, CancellationToken ct)
     {
-        var semester = await CurrentSemesterNameAsync(ct);
         await audit.RecordAsync(new AuditRecord(AuditActions.ReportDownload,
-            $"Downloaded the {report} report for {semester} ({rowCount} {(rowCount == 1 ? "row" : "rows")})",
+            $"Downloaded the {report} report for {semester.Name} ({rowCount} {(rowCount == 1 ? "row" : "rows")})",
             EntityType: "Report", EntityId: report,
-            Details: new { Report = report, Semester = semester, Rows = rowCount }), ct: ct);
+            Details: new { Report = report, Semester = semester.Name, semester.SemesterId, Rows = rowCount }), ct: ct);
+    }
+
+    // Resolve once at the endpoint, then pass its ID to the report so rows, filename and audit agree.
+    // An explicit missing ID never falls back to a different semester.
+    public async Task<Semester?> GetSemesterAsync(int? semesterId = null, CancellationToken ct = default)
+    {
+        if (semesterId is null) return await semesters.CurrentAsync(ct);
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.Semesters.AsNoTracking().FirstOrDefaultAsync(s => s.SemesterId == semesterId, ct);
     }
 
     // Used in the file name, so a download always says which term it covers.
     public async Task<string> CurrentSemesterNameAsync(CancellationToken ct = default) =>
-        (await semesters.CurrentAsync(ct))?.Name ?? "all";
+        (await GetSemesterAsync(ct: ct))?.Name ?? "all";
 }

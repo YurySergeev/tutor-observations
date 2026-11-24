@@ -81,7 +81,10 @@ public class ReportServiceTests : IDisposable
     {
         await using (var db = factory.CreateDbContext())
         {
-            (await db.Observations.SingleAsync()).AppointmentType = AppointmentType.DropIn;
+            var observation = await db.Observations.SingleAsync();
+            observation.AppointmentType = AppointmentType.DropIn;
+            observation.MeetingType = MeetingType.Virtual;
+
             await db.SaveChangesAsync();
         }
 
@@ -90,6 +93,10 @@ public class ReportServiceTests : IDisposable
         var column = Array.IndexOf(rows[0], "Appointment Type");
         Assert.True(column > 0);
         Assert.Equal("Drop-in", rows[1][column]);
+
+        var meetingColumn = Array.IndexOf(rows[0], "Meeting Type");
+        Assert.True(meetingColumn > 0);
+        Assert.Equal("Virtual", rows[1][meetingColumn]);
     }
 
     [Fact]

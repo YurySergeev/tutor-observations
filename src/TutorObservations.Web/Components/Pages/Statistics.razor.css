@@ -1,4 +1,5 @@
 /* Progress colours are the ones the grid and calendar use: green both, amber one, red none. */
+.semester-picker { max-width: 22rem; }
 .seg-both { background: #4caf50; }
 .seg-one { background: #f5a623; }
 .seg-none { background: #dc3545; }

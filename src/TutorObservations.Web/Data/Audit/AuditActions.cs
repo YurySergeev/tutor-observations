@@ -18,6 +18,10 @@ public static class AuditActions
     public const string UserLock = "user.lock";
     public const string UserUnlock = "user.unlock";
     public const string UserResetLink = "user.reset-link";
+    public const string UserDelete = "user.delete";
+    public const string UserRoleChange = "user.role-change";
+    public const string UserEmailQueued = "user.email-queued";
+    public const string UserBulkCreate = "user.bulk-create";
 
     // Scheduling
     public const string ObservationClaim = "observation.claim";
@@ -48,6 +52,7 @@ public static class AuditActions
 
     // Imports
     public const string AppointmentsImport = "appointments.import";
+    public const string RosterImport = "roster.import";
     public const string WorkbookImport = "workbook.import";
 
     // Reports
@@ -65,6 +70,10 @@ public static class AuditActions
         new(UserLock, "Users", "Locked a user"),
         new(UserUnlock, "Users", "Unlocked a user"),
         new(UserResetLink, "Users", "Made a password link"),
+        new(UserDelete, "Users", "Deleted a login account"),
+        new(UserRoleChange, "Users", "Changed a user's role"),
+        new(UserEmailQueued, "Users", "Queued an email to a user"),
+        new(UserBulkCreate, "Users", "Added users in bulk"),
 
         new(ObservationClaim, "Scheduling", "Claimed an appointment"),
         new(ObservationRelease, "Scheduling", "Released an observation"),
@@ -89,6 +98,7 @@ public static class AuditActions
         new(SemesterStartNew, "Semesters", "Started a new semester"),
 
         new(AppointmentsImport, "Imports", "Imported appointments"),
+        new(RosterImport, "Imports", "Imported the tutor roster"),
         new(WorkbookImport, "Imports", "Imported the workbook"),
 
         new(ReportDownload, "Reports", "Downloaded a report"),

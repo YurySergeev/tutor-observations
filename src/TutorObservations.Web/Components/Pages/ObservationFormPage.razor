@@ -30,6 +30,18 @@
     .task-table { width:100%; border-collapse:collapse; }
     .task-table td { border-bottom:1px solid #e9ecef; padding:8px 4px; }
     .field-label { font-weight:600; font-size:.85rem; margin-bottom:2px; display:block; }
+    .print-only { display: none; }
+    @@media print {
+        @@page { size: letter; margin: 0.4in;}
+        body { font-size: 10pt; color: black; }
+        .no-print, .rz-sidebar, .rz-header, .sidebar, .navbar { display: none !important; }
+        .print-only { display: block !important; }
+        .rubric { min-width: 0; font-size: 7pt; }
+        .rubric th, .rubric td { padding: 3px; }
+        .task-table, .rubric { page-break-inside: auto; }
+        .rz-card { box-shadow: none !important; border: 1px solid #ccc !important; page-break-inside: avoid; }
+        input, textarea { color: black !important; } 
+    }
 </style>
 
 @if (tutor is null)
@@ -40,6 +52,35 @@ else
 {
     <a href="/statistics?lookup=1#lookup">&larr; Back to Statistics</a>
     <h1 class="mt-2">Tutor Observation Form</h1>
+    <div class="no-print mb-3">
+        <button type="button" class="btn btn-primary" onclick="window.print()">
+            Print Form
+        </button>
+    </div>
+
+    @if (previousGoal is not null)
+    {
+        <RadzenCard class="mb-3">
+            <h4>Goal from Previous Observation</h4>
+            <p class="text-muted">Review the goal and action steps from the tutor's previous submitted observation this semester.</p>
+
+            <span class="field-label">Previous Goal</span>
+            <p>@(string.IsNullOrWhiteSpace(previousGoal.Goal) ? "No goal recorded." : previousGoal.Goal)</p>
+
+            <span class="field-label">Action Steps</span>
+            <ol>
+                <li>@(string.IsNullOrWhiteSpace(previousGoal.ActionStep1) ? "No action step recorded." : previousGoal.ActionStep1)</li>
+                <li>@(string.IsNullOrWhiteSpace(previousGoal.ActionStep2) ? "No action step recorded." : previousGoal.ActionStep2)</li>
+            </ol>
+        </RadzenCard>
+    }
+
+    @if (form.Status != FormStatus.Submitted)
+    {
+        <div class="print-only">
+            <h2>DRAFT</h2>
+        </div>
+    }
     <p class="text-muted">
                 Title: <strong>@(tutor.FirstName) @(tutor.LastName)_@(observedAt?.ToString("M-d-yyyy")) - Observation</strong>
     </p>
@@ -78,6 +119,16 @@ else
             <div class="col-md-6">
                 <span class="field-label">Location</span>
                 <RadzenTextBox @bind-Value="form.Location" Placeholder="e.g. CUE" Style="width:100%" />
+            </div>
+            <div class="col-md-6">
+                <span class="field-label">Meeting Type</span>
+                <RadzenDropDown TValue="MeetingType?"
+                                Data="@meetingTypes"
+                                TextProperty="Text"
+                                ValueProperty="Value"
+                                @bind-Value="meetingType"
+                                Placeholder="Select in person or virtual"
+                                Style="width:100%" />
             </div>
             <div class="col-md-3">
                 <span class="field-label"># of students</span>
@@ -194,7 +245,7 @@ else
         </div>
     }
 
-    <div class="d-flex gap-2 mb-5">
+    <div class="no-print d-flex gap-2 mb-5">
         <RadzenButton Text="Save draft" ButtonStyle="ButtonStyle.Light" Disabled="@saving" Click="@(() => Save(FormStatus.Draft))" />
         <RadzenButton Text="Submit" ButtonStyle="ButtonStyle.Success" Disabled="@saving" Click="@(() => Save(FormStatus.Submitted))" />
     </div>
@@ -210,9 +261,17 @@ else
     [SupplyParameterFromQuery(Name = "observation")] public int? ObservationId { get; set; }
 
     private readonly string[] answers = { "Yes", "No", "N/A" };
+    private MeetingType? meetingType;
+
+    private readonly object[] meetingTypes =
+    [
+        new { Text = "In person", Value = (MeetingType?)MeetingType.InPerson },
+        new { Text = "Virtual", Value = (MeetingType?)MeetingType.Virtual }
+    ];
 
     private Tutor? tutor;
     private ObservationForm form = new();
+    private PreviousGoal? previousGoal;
     private FormTabs tabs = new([], null);
     private int? currentId;      // the observation being edited; null = a new one, created on first save
     private bool onNext;         // the Next / New observation tab is selected
@@ -300,7 +359,9 @@ else
         currentId = loaded.ObservationId;
         onNext = next || loaded.ObservationId is null;
         form = loaded.Form;
+        previousGoal = loaded.PreviousGoal;
 
+        meetingType = loaded.MeetingType;
         var isNew = form.Id == 0;
         if (isNew)
         {
@@ -344,6 +405,11 @@ else
                 return;
             }
         }
+        if (status == FormStatus.Submitted && meetingType is null)
+        {
+            message = "Select In person or Virtual before submitting.";
+            return;
+        }
 
         saving = true;
         try
@@ -353,7 +419,9 @@ else
             form.ObservedAt = observedAt ?? Clock.GetLocalNow().DateTime;
             form.PostMeetingDate = postDate;
 
-            var saved = await Tracking.SaveFormAsync(TutorId, currentId, form, status, observerId, observerName, observerProgramAssistantId, ObserveNow);
+            var saved = await Tracking.SaveFormAsync(TutorId, currentId, form, status,
+                observerId, observerName, observerProgramAssistantId, ObserveNow,
+                meetingType: meetingType);
 
             // Fresh tabs and a fresh copy with database ids; keep the observation in the URL for reloads.
             tabs = await Tracking.ListFormTabsAsync(TutorId);
