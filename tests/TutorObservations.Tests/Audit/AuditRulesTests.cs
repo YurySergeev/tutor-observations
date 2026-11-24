@@ -136,7 +136,8 @@ public class AuditActionsTests
     {
         Assert.Equal(
             [AuditActions.ObservationClaim, AuditActions.ObservationRelease, AuditActions.ObservationAppointmentCancelled,
-             AuditActions.ObservationReassign, AuditActions.ObservationComplete, AuditActions.ObservationNoShow],
+             AuditActions.ObservationReassign, AuditActions.ObservationComplete, AuditActions.ObservationNoShow,
+             AuditActions.ObservationUndo],
             AuditActions.InArea("Scheduling"));
         Assert.Contains("Account", AuditActions.Areas);
     }

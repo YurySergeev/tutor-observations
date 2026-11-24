@@ -35,7 +35,13 @@
 }
 @if (!string.IsNullOrEmpty(statusMessage))
 {
-    <div class="alert alert-success" role="status">@statusMessage</div>
+    <div class="alert alert-success" role="status">
+        @statusMessage
+        @if (undo is not null && statusMessage == undo.Message)
+        {
+            <UndoLink Offer="undo" OnUndo="UndoAsync" />
+        }
+    </div>
 }
 
 <h2 class="h5 mt-4">Scheduled</h2>
@@ -276,13 +282,38 @@ else if (blocks is not null)
         }
     }
 
-    private Task CompleteAsync(MyObservationRow row) => RunAsync(
+    private Task CompleteRunAsync(MyObservationRow row) => RunAsync(
         () => Scheduling.CompleteAsync(row.ObservationId, Now),
         $"Marked {row.TutorName} observed.");
 
-    private Task NoShowAsync(MyObservationRow row) => RunAsync(
+    private Task NoShowRunAsync(MyObservationRow row) => RunAsync(
         () => Scheduling.MarkNoShowAsync(row.ObservationId, Now),
         $"Marked {row.TutorName} a no-show.");
+
+    private UndoOffer? undo;
+
+    private async Task CompleteAsync(MyObservationRow row)
+    {
+        await CompleteRunAsync(row);
+        if (errorMessage is null) OfferUndo(row.ObservationId, ObservationStatus.Completed);
+    }
+
+    private async Task NoShowAsync(MyObservationRow row)
+    {
+        await NoShowRunAsync(row);
+        if (errorMessage is null) OfferUndo(row.ObservationId, ObservationStatus.NoShow);
+    }
+
+    private void OfferUndo(int observationId, ObservationStatus closedAs) =>
+        undo = new UndoOffer(observationId, statusMessage, (int)closedAs);
+
+    private async Task UndoAsync()
+    {
+        if (undo is not { } offer) return;
+        undo = null;
+        await RunAsync(() => Scheduling.UndoCloseAsync(offer.Id, (ObservationStatus)offer.Status, observerId, isAdmin),
+            "Undone. It is back on your schedule.");
+    }
 
     private async Task RunAsync(Func<Task<SchedulingResult>> action, string success)
     {

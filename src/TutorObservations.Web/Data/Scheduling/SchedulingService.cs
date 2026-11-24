@@ -499,6 +499,62 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
         return new SchedulingResult(true, null);
     }
 
+    // Takes back a no-show or a completed close, for the short Undo after clicking it. Only the observer
+    // or a GA / Dept Head may undo, and not once a later observation has been completed for the same
+    // tutor, so the numbers stay in order.
+    public async Task<SchedulingResult> UndoCloseAsync(
+        int observationId, ObservationStatus closedAs, int actorObserverId, bool actorIsAdmin)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+
+        var observation = await db.Observations
+            .Include(o => o.TutoringSession)
+            .Include(o => o.Tutor)
+            .FirstOrDefaultAsync(o => o.ObservationId == observationId && o.Status == closedAs);
+
+        if (observation is null)
+        {
+            return await RefuseAsync(AuditActions.ObservationUndo, $"Observation {observationId}",
+                "That observation has already changed, so it can't be undone.", nameof(Observation), observationId);
+        }
+        var what = Describe(observation);
+        if (!actorIsAdmin && observation.ProgramAssistantId != actorObserverId)
+        {
+            return await RefuseAsync(AuditActions.ObservationUndo, what,
+                "You can only undo your own observations.", nameof(Observation), observationId);
+        }
+        if (observation.ObservationNumber is int number &&
+            await db.Observations.AnyAsync(o => o.TutorId == observation.TutorId
+                && o.SemesterId == observation.SemesterId
+                && o.Status == ObservationStatus.Completed
+                && o.ObservationNumber > number))
+        {
+            return await RefuseAsync(AuditActions.ObservationUndo, what,
+                "Another observation was completed for this tutor since, so this one can't be undone.",
+                nameof(Observation), observationId);
+        }
+
+        observation.Status = ObservationStatus.Scheduled;
+        observation.CompletedDate = null;
+        observation.ObservationNumber = null;
+
+        await audit.AddAsync(db, new AuditRecord(AuditActions.ObservationUndo,
+            $"Undid marking {what} {(closedAs == ObservationStatus.NoShow ? "a no-show" : "completed")}",
+            EntityType: nameof(Observation), EntityId: observation.ObservationId.ToString(),
+            Details: new { Was = closedAs.ToString() }));
+
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateException)
+        {
+            return await RefuseAsync(AuditActions.ObservationUndo, what,
+                "Someone else has taken that appointment, so this can't be undone.", nameof(Observation), observationId);
+        }
+        return new SchedulingResult(true, null);
+    }
+
     public const string AppointmentCancelledReason = "Appointment cancelled by the student or tutor.";
 
     public Task<SchedulingResult> MarkNoShowAsync(int observationId, DateTime now) =>

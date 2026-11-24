@@ -236,7 +236,13 @@ else
 
     @if (!string.IsNullOrEmpty(message))
     {
-        <div class="alert alert-info">@message</div>
+        <div class="alert alert-info">
+            @message
+            @if (undo is not null)
+            {
+                <UndoLink Offer="undo" OnUndo="UndoAsync" />
+            }
+        </div>
     }
 
     <div class="no-print d-flex gap-2 mb-5">
@@ -272,6 +278,33 @@ else
     private DateTime? observedAt;
     private DateTime? postDate;
     private string? message;
+    private UndoOffer? undo;
+
+    // The Undo link shows for ten seconds after a submit (UndoLink keeps the timer).
+    private void OfferUndo(int observationId) => undo = new UndoOffer(observationId);
+
+    private async Task UndoAsync()
+    {
+        if (undo is not { } offer) return;
+        var id = offer.Id;
+        undo = null;
+        saving = true;
+        try
+        {
+            await Tracking.UndoSubmitAsync(TutorId, id, observerId);
+            tabs = await Tracking.ListFormTabsAsync(TutorId);
+            await Load(id, next: false);
+            message = "Undone. The form is back to a draft.";
+        }
+        catch (TrackingException ex)
+        {
+            message = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
     private bool saving;
     private string observerId = "";
     private string observerName = "";
@@ -320,7 +353,7 @@ else
 
     private async Task Load(int? observationId, bool next)
     {
-        message = null;
+        message = null; undo = null;
 
         var loaded = await Tracking.LoadFormAsync(TutorId, observationId);
         currentId = loaded.ObservationId;
@@ -357,7 +390,7 @@ else
 
     private async Task Save(string status)
     {
-        message = null;
+        message = null; undo = null;
 
         if (status == FormStatus.Submitted)
         {
@@ -398,6 +431,7 @@ else
             message = status == FormStatus.Submitted
                 ? $"Submitted as Observation {saved.ObservationNumber}. It now shows on the tutor list."
                 : "Draft saved.";
+            if (status == FormStatus.Submitted) OfferUndo(saved.ObservationId);
         }
         catch (TrackingException ex)
         {
