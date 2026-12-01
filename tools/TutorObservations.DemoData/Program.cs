@@ -8,10 +8,19 @@ using TutorObservations.DemoData;
 //       [--today 2026-11-10] [--start 2026-08-24] [--end 2026-12-12]
 //
 // Same --seed and --today give the same data. Pass --today when the file has to match one generated earlier.
+//
+// Or a whole site, with forms, PA accounts and two semesters, straight into a database (DemoSiteCommand):
+//   dotnet run --project tools/TutorObservations.DemoData -- site [--replace] [--dry-run]
+
+if (args.Length > 0 && args[0] == DemoSiteCommand.Name)
+{
+    return await DemoSiteCommand.RunAsync(args[1..]);
+}
 
 const string Usage = """
     Usage:
       dotnet run --project tools/TutorObservations.DemoData -- --out <workbook.xlsx> [options]
+      dotnet run --project tools/TutorObservations.DemoData -- site [options]   (a whole site, straight into a database)
 
     Options:
       --appointments-out <file.csv>

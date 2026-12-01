@@ -39,7 +39,7 @@ src/TutorObservations.Web/
   Data/Import/           the workbook importer (command line)
   Data/Reports/          CSV downloads
 tests/TutorObservations.Tests/     xUnit; SQLite in memory, no SQL Server needed
-tools/TutorObservations.DemoData/  generates a fake workbook and a fake Navigate CSV
+tools/TutorObservations.DemoData/  generates a fake workbook and Navigate CSV, or writes a whole fake site into a database
 ```
 
 The things worth knowing before changing anything:
@@ -133,6 +133,29 @@ Output goes to `demo-data/`, which is ignored by git. The same `--seed` and `--t
 ```bash
 dotnet run --project tools/TutorObservations.DemoData -- --out demo-data/demo-workbook.xlsx --appointments-out demo-data/demo-appointments.csv --seed 2026
 ```
+
+**A whole demo site (fake).** `site` writes straight into a database:
+- Two semesters: the one before (finished) and the current one up to today. 30 tutors leave between them and 40 new ones join.
+- 28 PAs. The 24 on the current roster can sign in as `<username>@demo.example.com` and have weekly availability.
+- A filled-in form for every completed observation, a few drafts, and a few submitted forms that were corrected later (Earlier versions).
+- Navigate appointments that are open, claimed, released (up for grabs) or cancelled.
+- The current semester's Activity entries, with their original times.
+
+Start the app against the database once first (it applies the migrations and creates the roles). The
+target is `ConnectionStrings__DefaultConnection`, and the PA accounts' shared password comes from
+`DEMO_PA_PASSWORD`, which must meet the app's password rules.
+
+```powershell
+$env:ConnectionStrings__DefaultConnection = "<connection string>"
+$env:DEMO_PA_PASSWORD = Read-Host "Password for the demo PA accounts"
+dotnet run --project tools/TutorObservations.DemoData -- site --dry-run     # check, save nothing
+dotnet run --project tools/TutorObservations.DemoData -- site --replace --appointments-out demo-data/demo-site-appointments.csv
+Remove-Item Env:ConnectionStrings__DefaultConnection, Env:DEMO_PA_PASSWORD
+```
+
+- **Empty database:** without `--replace`, it refuses a database that already has tutors, observations, semesters or appointments.
+- **`--replace`:** deletes those first, with the demo PA accounts and the Activity entries an earlier run added. Other accounts and the rest of the Activity log stay.
+- **The CSV:** the coming appointments, plus a few that aren't loaded yet, so **Import Appointments** has something to add.
 
 **The workbook.** `-- import` loads an ASC-format workbook instead of starting the web server. Use a
 full path in quotes.
@@ -338,6 +361,22 @@ az sql server firewall-rule delete -g $RG -s $SQL -n TempImport
 ```
 
 Then sign in on the live site as a GA and upload `demo-appointments.csv` on **Import Appointments**.
+
+Or the whole demo site, with forms, PA accounts and two semesters (see "Loading data"). It replaces the
+tutors, observations and appointments there, so run it with `--dry-run` first:
+
+```powershell
+$MYIP = (Invoke-RestMethod https://api.ipify.org)
+az sql server firewall-rule create -g $RG -s $SQL -n TempImport --start-ip-address $MYIP --end-ip-address $MYIP
+
+$env:ConnectionStrings__DefaultConnection = $CONN
+$env:DEMO_PA_PASSWORD = Read-Host "Password for the demo PA accounts"
+dotnet run --project tools/TutorObservations.DemoData -- site --replace --dry-run
+dotnet run --project tools/TutorObservations.DemoData -- site --replace --appointments-out demo-data/demo-site-appointments.csv
+
+Remove-Item Env:ConnectionStrings__DefaultConnection, Env:DEMO_PA_PASSWORD
+az sql server firewall-rule delete -g $RG -s $SQL -n TempImport
+```
 
 ### Shipping a new version
 

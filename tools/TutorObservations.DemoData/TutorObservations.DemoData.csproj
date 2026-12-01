@@ -15,4 +15,9 @@
     <PackageReference Include="System.Security.Cryptography.Xml" Version="10.0.13" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- "site" writes the demo straight into a database through the app's own entities and Identity. -->
+    <ProjectReference Include="..\..\src\TutorObservations.Web\TutorObservations.Web.csproj" />
+  </ItemGroup>
+
 </Project>
