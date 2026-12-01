@@ -277,11 +277,11 @@ else if (blocks is not null)
     }
 
     private Task CompleteAsync(MyObservationRow row) => RunAsync(
-        () => Scheduling.CompleteAsync(row.ObservationId, Now),
+        () => Scheduling.CompleteAsync(row.ObservationId, observerId, isAdmin, Now),
         $"Marked {row.TutorName} observed.");
 
     private Task NoShowAsync(MyObservationRow row) => RunAsync(
-        () => Scheduling.MarkNoShowAsync(row.ObservationId, Now),
+        () => Scheduling.MarkNoShowAsync(row.ObservationId, observerId, isAdmin, Now),
         $"Marked {row.TutorName} a no-show.");
 
     private async Task RunAsync(Func<Task<SchedulingResult>> action, string success)

@@ -3,25 +3,32 @@ using TutorObservations.Web.Data.Audit;
 
 namespace TutorObservations.Web.Data;
 
-// TutorsMadeReturning is only set by StartNewSemesterAsync.
-public sealed record SemesterResult(bool Success, string? Error, int? SemesterId = null, int TutorsMadeReturning = 0)
+// TutorsMadeReturning is only set by StartNewSemesterAsync. TutorsOnRoster is how many tutors (PAs
+// not counted) a new semester starts with, carried over from the semester before it.
+public sealed record SemesterResult(bool Success, string? Error, int? SemesterId = null, int TutorsMadeReturning = 0, int TutorsOnRoster = 0)
 {
     public static SemesterResult Fail(string error) => new(false, error);
 }
 
-// One semester as the Semesters page lists it.
+// One semester as the Semesters page lists it. TutorCount is the tutors on its roster, PAs left out,
+// the same total Statistics shows for it.
 public sealed record SemesterRow(
     int SemesterId,
     string Name,
     DateTime StartDate,
     DateTime EndDate,
     bool IsCurrent,
-    int ObservationCount);
+    int ObservationCount,
+    int TutorCount);
 
 // The one place that decides which semester is current, and the only thing that writes semesters
 // from the web app. (The workbook import still creates its own semester.)
 public sealed class SemesterService(IDbContextFactory<ApplicationDbContext> factory, TimeProvider clock, AuditLog audit)
 {
+    // Why a claim, a new form or a grid date is refused before any semester exists: an observation
+    // with no semester counts nowhere and slips past the one-Observation-1-per-semester index.
+    public const string NoSemesterYet = "There is no semester yet. A GA or the Dept Head needs to add one on the Semesters page first.";
+
     private DateTime Today => clock.GetLocalNow().Date;
 
     // The semester containing the date; otherwise the most recent one that started before it;
@@ -61,10 +68,20 @@ public sealed class SemesterService(IDbContextFactory<ApplicationDbContext> fact
             .Select(g => new { SemesterId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.SemesterId, x => x.Count, ct);
 
+        // A semester with no roster rows counts every tutor (SemesterRoster).
+        var withRoster = (await db.SemesterTutors.Select(r => r.SemesterId).Distinct().ToListAsync(ct)).ToHashSet();
+        var rosterTutors = await db.SemesterTutors.AsNoTracking()
+            .Where(r => r.Tutor.Status == null || r.Tutor.Status != Tracking.ObservationRules.StatusPa)
+            .GroupBy(r => r.SemesterId)
+            .Select(g => new { SemesterId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.SemesterId, x => x.Count, ct);
+        var everyTutor = await db.Tutors.CountAsync(t => t.Status == null || t.Status != Tracking.ObservationRules.StatusPa, ct);
+
         return semesters
             .OrderByDescending(s => s.StartDate)
             .Select(s => new SemesterRow(s.SemesterId, s.Name, s.StartDate, s.EndDate,
-                s.SemesterId == currentId, counts.GetValueOrDefault(s.SemesterId)))
+                s.SemesterId == currentId, counts.GetValueOrDefault(s.SemesterId),
+                withRoster.Contains(s.SemesterId) ? rosterTutors.GetValueOrDefault(s.SemesterId) : everyTutor))
             .ToList();
     }
 
@@ -86,8 +103,10 @@ public sealed class SemesterService(IDbContextFactory<ApplicationDbContext> fact
 
         var semester = New(name, start, end);
         db.Semesters.Add(semester);
+        var onRoster = await SemesterRoster.CopyFromPreviousAsync(db, semester, ct);
         var entry = await audit.AddAsync(db, new AuditRecord(AuditActions.SemesterCreate,
-            $"Created {semester.Name} ({Dates(semester.StartDate, semester.EndDate)})", EntityType: nameof(Semester)));
+            $"Created {semester.Name} ({Dates(semester.StartDate, semester.EndDate)}) with {Tutors(onRoster)} on its roster",
+            EntityType: nameof(Semester), Details: new { TutorsOnRoster = onRoster }));
 
         var result = await SaveAsync(db, semester, ct);
         if (!result.Success)
@@ -95,7 +114,7 @@ public sealed class SemesterService(IDbContextFactory<ApplicationDbContext> fact
             return await RefuseAsync(AuditActions.SemesterCreate, name, result.Error!, null);
         }
         await AuditLog.SetEntityIdAsync(db, entry, semester.SemesterId, ct);
-        return result;
+        return result with { TutorsOnRoster = onRoster };
     }
 
     // Changing the dates does not move any observation: each keeps the semester it was recorded in.
@@ -152,21 +171,25 @@ public sealed class SemesterService(IDbContextFactory<ApplicationDbContext> fact
                 db.ChangeTracker.Clear();
                 await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
+                var version = Guid.NewGuid();
                 var madeReturning = await db.Tutors
                     .Where(t => t.Status == Tracking.ObservationRules.StatusNew)
-                    .ExecuteUpdateAsync(set => set.SetProperty(t => t.Status, (string?)null), ct);
+                    .ExecuteUpdateAsync(set => set
+                        .SetProperty(t => t.Status, (string?)null)
+                        .SetProperty(t => t.Version, version), ct); // an open grid row still saying New can't undo this
 
                 var semester = New(name, start, end);
                 db.Semesters.Add(semester);
+                var onRoster = await SemesterRoster.CopyFromPreviousAsync(db, semester, ct);
                 var entry = await audit.AddAsync(db, new AuditRecord(AuditActions.SemesterStartNew,
-                    $"Started {semester.Name} ({Dates(semester.StartDate, semester.EndDate)}); "
+                    $"Started {semester.Name} ({Dates(semester.StartDate, semester.EndDate)}) with {Tutors(onRoster)} on its roster; "
                     + $"{madeReturning} new {(madeReturning == 1 ? "tutor is" : "tutors are")} now returning",
-                    EntityType: nameof(Semester), Details: new { TutorsMadeReturning = madeReturning }));
+                    EntityType: nameof(Semester), Details: new { TutorsMadeReturning = madeReturning, TutorsOnRoster = onRoster }));
                 await db.SaveChangesAsync(ct);
                 await AuditLog.SetEntityIdAsync(db, entry, semester.SemesterId, ct);
 
                 await transaction.CommitAsync(ct);
-                return new SemesterResult(true, null, semester.SemesterId, madeReturning);
+                return new SemesterResult(true, null, semester.SemesterId, madeReturning, onRoster);
             });
         }
         catch (DbUpdateException)
@@ -187,6 +210,8 @@ public sealed class SemesterService(IDbContextFactory<ApplicationDbContext> fact
     private static string Day(DateTime date) => date.ToString("M/d/yyyy");
 
     private static string Dates(DateTime start, DateTime end) => $"{Day(start)} to {Day(end)}";
+
+    private static string Tutors(int count) => count == 1 ? "1 tutor" : $"{count} tutors";
 
     private static Semester New(string name, DateTime start, DateTime end) => new()
     {

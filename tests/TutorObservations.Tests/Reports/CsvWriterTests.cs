@@ -36,8 +36,9 @@ public class CsvWriterTests
     [Fact]
     public void A_value_that_excel_would_run_as_a_formula_is_defused()
     {
-        // Staff notes are free text. Excel executes a cell beginning = + - or @.
-        foreach (var dangerous in new[] { "=cmd()", "+1+1", "-1+1", "@SUM(A1)" })
+        // Staff notes are free text. Excel executes a cell beginning = + - or @, and a leading tab or
+        // carriage return can hide one.
+        foreach (var dangerous in new[] { "=cmd()", "+1+1", "-1+1", "@SUM(A1)", "\t=cmd()", "\r=cmd()" })
         {
             var field = Text([dangerous]).TrimEnd('\r', '\n');
             Assert.StartsWith("\"'", field);

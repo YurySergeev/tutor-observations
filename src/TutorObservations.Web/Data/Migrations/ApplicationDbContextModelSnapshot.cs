@@ -595,12 +595,48 @@ namespace TutorObservations.Web.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<Guid>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ObservationId")
                         .IsUnique();
 
                     b.ToTable("ObservationForms");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.ObservationFormRevision", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ObservationFormId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("ReplacedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ReplacedByName")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("ReplacedByUserId")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Snapshot")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ObservationFormId");
+
+                    b.ToTable("ObservationFormRevisions");
                 });
 
             modelBuilder.Entity("TutorObservations.Web.Data.ObserverAvailability", b =>
@@ -658,7 +694,9 @@ namespace TutorObservations.Web.Migrations
 
                     b.HasKey("ProgramAssistantId");
 
-                    b.HasIndex("ApplicationUserId");
+                    b.HasIndex("ApplicationUserId")
+                        .IsUnique()
+                        .HasFilter("[ApplicationUserId] IS NOT NULL");
 
                     b.HasIndex("Initials")
                         .IsUnique();
@@ -691,6 +729,21 @@ namespace TutorObservations.Web.Migrations
                         .IsUnique();
 
                     b.ToTable("Semesters");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.SemesterTutor", b =>
+                {
+                    b.Property<int>("SemesterId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("TutorId")
+                        .HasColumnType("int");
+
+                    b.HasKey("SemesterId", "TutorId");
+
+                    b.HasIndex("TutorId");
+
+                    b.ToTable("SemesterTutors");
                 });
 
             modelBuilder.Entity("TutorObservations.Web.Data.TaskAnswer", b =>
@@ -748,6 +801,10 @@ namespace TutorObservations.Web.Migrations
                         .IsRequired()
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
+
+                    b.Property<Guid>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uniqueidentifier");
 
                     b.HasKey("TutorId");
 
@@ -977,6 +1034,17 @@ namespace TutorObservations.Web.Migrations
                     b.Navigation("Observation");
                 });
 
+            modelBuilder.Entity("TutorObservations.Web.Data.ObservationFormRevision", b =>
+                {
+                    b.HasOne("TutorObservations.Web.Data.ObservationForm", "ObservationForm")
+                        .WithMany()
+                        .HasForeignKey("ObservationFormId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ObservationForm");
+                });
+
             modelBuilder.Entity("TutorObservations.Web.Data.ObserverAvailability", b =>
                 {
                     b.HasOne("TutorObservations.Web.Data.ProgramAssistant", "ProgramAssistant")
@@ -996,6 +1064,25 @@ namespace TutorObservations.Web.Migrations
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("ApplicationUser");
+                });
+
+            modelBuilder.Entity("TutorObservations.Web.Data.SemesterTutor", b =>
+                {
+                    b.HasOne("TutorObservations.Web.Data.Semester", "Semester")
+                        .WithMany()
+                        .HasForeignKey("SemesterId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("TutorObservations.Web.Data.Tutor", "Tutor")
+                        .WithMany()
+                        .HasForeignKey("TutorId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Semester");
+
+                    b.Navigation("Tutor");
                 });
 
             modelBuilder.Entity("TutorObservations.Web.Data.TaskAnswer", b =>

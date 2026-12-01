@@ -1,0 +1,69 @@
+@using TutorObservations.Web.Data
+
+@* One earlier version of an observation form, read-only. Fields the change after it altered are
+   marked "changed". *@
+
+<dl class="row small mb-2">
+    @Field("Observer name", Snapshot.ObserverName)
+    @Field("Date and time", Snapshot.ObservedAt?.ToString("M/d/yyyy h:mm tt"))
+    @Field("Subject", Snapshot.Subject)
+    @Field("Location", Snapshot.Location)
+    @Field("Meeting type", Snapshot.MeetingType)
+    @Field("Number of students", Snapshot.StudentCount?.ToString())
+    @Field("Nametag", Snapshot.NametagWorn ? "Yes" : "No")
+    @Field("Post-meeting date", Snapshot.PostMeetingDate?.ToString("M/d/yyyy"))
+</dl>
+
+<h6 class="mt-2">Session summary @Mark("Session summary")</h6>
+<p class="small" style="white-space:pre-wrap">@Text(Snapshot.Summary)</p>
+
+<h6>Session tasks</h6>
+<table class="table table-sm small mb-2">
+    <tbody>
+        @foreach (var task in Snapshot.Tasks)
+        {
+            <tr><td>@task.Question @Mark($"Task: {task.Question}")</td><td style="width:6rem">@(task.Answer ?? "—")</td></tr>
+        }
+    </tbody>
+</table>
+
+<h6>Rubric</h6>
+<table class="table table-sm small mb-2">
+    <tbody>
+        @foreach (var score in Snapshot.Scores)
+        {
+            <tr><td>@score.Category @Mark($"Rubric: {score.Category}")</td><td style="width:12rem">@FormSnapshot.RatingLabel(score.Rating)</td></tr>
+        }
+    </tbody>
+</table>
+
+<h6>Did well @Mark("Did well")</h6>
+<p class="small" style="white-space:pre-wrap">@Text(Snapshot.DidWell)</p>
+<h6>Could do better @Mark("Could do better")</h6>
+<p class="small" style="white-space:pre-wrap">@Text(Snapshot.CouldImprove)</p>
+<h6>Goal @Mark("Goal")</h6>
+<p class="small" style="white-space:pre-wrap">@Text(Snapshot.Goal)</p>
+<h6>Action steps @Mark("Action step 1") @Mark("Action step 2")</h6>
+<ol class="small mb-0">
+    <li>@Text(Snapshot.ActionStep1)</li>
+    <li>@Text(Snapshot.ActionStep2)</li>
+</ol>
+
+@code {
+    [Parameter, EditorRequired] public FormSnapshot Snapshot { get; set; } = null!;
+
+    // Field names from FormSnapshot.ChangedFields.
+    [Parameter] public IReadOnlyList<string> Changed { get; set; } = [];
+
+    private static string Text(string? value) => string.IsNullOrWhiteSpace(value) ? "—" : value;
+
+    private RenderFragment Mark(string field) => Changed.Contains(field)
+        ? @<span class="badge text-bg-warning ms-1">changed</span>
+        : @<text></text>;
+
+    private RenderFragment Field(string name, string? value) =>
+        @<text>
+            <dt class="col-sm-4">@name @Mark(name)</dt>
+            <dd class="col-sm-8">@Text(value)</dd>
+        </text>;
+}

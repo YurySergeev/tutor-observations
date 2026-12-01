@@ -5,6 +5,7 @@
 @using TutorObservations.Web.Data
 @using TutorObservations.Web.Data.Import
 @inject RosterCsvImporter Importer
+@inject SemesterService Semesters
 @inject ILogger<ImportRoster> Log
 
 <PageTitle>Import Roster · Tutoring Observation Platform</PageTitle>
@@ -12,8 +13,9 @@
 <h1>Import Roster</h1>
 <p class="text-muted" style="max-width:900px">
     Upload a CSV to add tutors or update their names and New / Returning / PA status.
-    Match existing tutors by Kent username. Tutors missing from the file stay on the roster;
-    staff notes, appointments and observation history are kept.
+    Match existing tutors by Kent username. Everyone in the file goes on the semester's roster.
+    Tutors missing from the file stay on it unless you choose to take them off; staff notes,
+    appointments and observation history are always kept.
 </p>
 <p class="text-muted" style="max-width:900px">
     Use <strong>Last Name, First Name, Kent Username, Status</strong> columns.
@@ -22,6 +24,23 @@
     or &ldquo;First Last&rdquo;; separate name columns work best for names with several parts.
 </p>
 <p><a href="templates/roster.csv" download data-enhance-nav="false">Download CSV template</a> <span class="text-muted small">&middot; Maximum 5 MB and 5,000 tutors. The file is read in memory and is not stored.</span></p>
+
+@if (semesters is { Count: > 0 })
+{
+    <div class="mb-3" style="max-width:420px">
+        <label class="form-label" for="roster-semester">Roster for</label>
+        <select id="roster-semester" class="form-select" value="@semesterId" @onchange="OnSemesterChosen" disabled="@busy">
+            @foreach (var s in semesters)
+            {
+                <option value="@s.SemesterId">@s.Name (@s.StartDate.ToString("M/d/yyyy") to @s.EndDate.ToString("M/d/yyyy"))@(s.IsCurrent ? " · current" : "")</option>
+            }
+        </select>
+    </div>
+}
+else if (semesters is not null)
+{
+    <p class="text-muted">There are no semesters yet, so the file only saves tutors. The first semester you add on the Semesters page starts with all of them on its roster.</p>
+}
 
 <div class="roster-upload">
     <label class="visually-hidden" for="roster-file">Roster CSV</label>
@@ -40,12 +59,16 @@
 @if (preview is not null)
 {
     <RadzenCard class="mt-4">
-        <h2 class="h3">Preview</h2>
+        <h2 class="h3">Preview@(preview.SemesterName is null ? "" : $": {preview.SemesterName} roster")</h2>
         <div class="d-flex flex-wrap gap-4 mb-3" role="status">
             <span><b>@preview.ToAdd</b> new</span>
             <span><b>@preview.ToUpdate</b> changed</span>
             <span><b>@preview.Unchanged</b> unchanged</span>
-            <span><b>@preview.Missing.Count</b> missing &mdash; kept</span>
+            @if (preview.SemesterName is not null)
+            {
+                <span><b>@preview.ToJoin</b> put on the roster</span>
+            }
+            <span><b>@preview.Missing.Count</b> missing &mdash; @(removeMissing ? "taken off" : "kept")</span>
         </div>
 
         @if (preview.Problems.Count > 0)
@@ -67,7 +90,13 @@
                         @foreach (var change in preview.Changes)
                         {
                             <tr>
-                                <td><span class="badge @ActionClass(change.Action)">@change.Action</span></td>
+                                <td>
+                                    <span class="badge @ActionClass(change.Action)">@change.Action</span>
+                                    @if (change.JoinsRoster && change.Before is not null)
+                                    {
+                                        <span class="badge text-bg-info">Back on roster</span>
+                                    }
+                                </td>
                                 <td>@change.Row.User</td>
                                 <td>@Changed(change.Before?.LastName, change.Row.LastName)</td>
                                 <td>@Changed(change.Before?.FirstName, change.Row.FirstName)</td>
@@ -83,7 +112,10 @@
         @if (preview.Missing.Count > 0)
         {
             <details class="alert alert-secondary mt-3">
-                <summary><strong>@preview.Missing.Count</strong> saved @(preview.Missing.Count == 1 ? "tutor is" : "tutors are") missing from this CSV. They will be kept unchanged.</summary>
+                <summary>
+                    <strong>@preview.Missing.Count</strong> @(preview.Missing.Count == 1 ? "tutor" : "tutors")
+                    @(preview.SemesterName is null ? "saved" : $"on the {preview.SemesterName} roster") @(preview.Missing.Count == 1 ? "is" : "are") missing from this CSV.
+                </summary>
                 <ul class="mt-2 mb-0 preview-list">
                     @foreach (var tutor in preview.Missing)
                     {
@@ -91,14 +123,24 @@
                     }
                 </ul>
             </details>
+            @if (preview.SemesterName is not null)
+            {
+                <div class="form-check mt-2">
+                    <input class="form-check-input" type="checkbox" id="remove-missing" @bind="removeMissing" disabled="@busy" />
+                    <label class="form-check-label" for="remove-missing">
+                        This file is the whole @preview.SemesterName roster: take the @preview.Missing.Count missing
+                        @(preview.Missing.Count == 1 ? "tutor" : "tutors") off it. Their observations and earlier semesters are kept.
+                    </label>
+                </div>
+            }
         }
 
-        @if (preview.Problems.Count == 0 && !preview.CanApply)
+        @if (preview.Problems.Count == 0 && !preview.CanApplyWith(removeMissing))
         {
             <p class="text-muted mt-3">This file has no changes to apply.</p>
         }
         <div class="d-flex flex-wrap gap-2 mt-3">
-            <RadzenButton Text="Confirm import" ButtonStyle="ButtonStyle.Success" Disabled="@(busy || !preview.CanApply)" Click="Confirm" />
+            <RadzenButton Text="Confirm import" ButtonStyle="ButtonStyle.Success" Disabled="@(busy || !preview.CanApplyWith(removeMissing))" Click="Confirm" />
             <button class="btn btn-outline-secondary" disabled="@busy" @onclick="Clear">Cancel preview</button>
         </div>
         <p class="text-muted mt-2 mb-0">Nothing is saved until you click Confirm import. No tutors will be deleted. Importing a PA status does not create a login or observer account.</p>
@@ -106,10 +148,20 @@
 }
 
 @code {
+    private List<SemesterRow>? semesters;
+    private int? semesterId;
+    private byte[]? file;
     private RosterImportPreview? preview;
+    private bool removeMissing;
     private string? message;
     private bool failed;
     private bool busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        semesters = await Semesters.ListAsync();
+        semesterId = semesters.FirstOrDefault()?.SemesterId; // newest first: next term's, once it is set up
+    }
 
     private async Task OnFileChosen(InputFileChangeEventArgs e)
     {
@@ -127,30 +179,72 @@
             await using var stream = e.File.OpenReadStream(RosterCsvImporter.MaxFileSize);
             using var memory = new MemoryStream();
             await stream.CopyToAsync(memory);
-            memory.Position = 0;
-            using var reader = new StreamReader(memory);
-            preview = await Importer.AnalyzeAsync(reader);
+            file = memory.ToArray();
         }
         catch (Exception ex)
         {
             Log.LogWarning(ex, "Could not read roster CSV");
             failed = true;
             message = "Could not read the CSV. Check the file format and upload it again.";
+            file = null;
+        }
+        finally { busy = false; }
+        await AnalyzeAsync();
+    }
+
+    // Choosing another semester previews the same file against that semester's roster.
+    private async Task OnSemesterChosen(ChangeEventArgs e)
+    {
+        semesterId = int.TryParse(e.Value?.ToString(), out var id) ? id : null;
+        removeMissing = false;
+        await AnalyzeAsync();
+    }
+
+    private async Task AnalyzeAsync()
+    {
+        if (file is null || busy) return;
+        busy = true;
+        message = null;
+        failed = false;
+        try
+        {
+            using var reader = new StreamReader(new MemoryStream(file));
+            preview = await Importer.AnalyzeAsync(reader, semesterId);
+        }
+        catch (RosterImportException ex)
+        {
+            failed = true;
+            message = ex.Message;
+            preview = null;
+        }
+        catch (Exception ex)
+        {
+            Log.LogWarning(ex, "Could not read roster CSV");
+            failed = true;
+            message = "Could not read the CSV. Check the file format and upload it again.";
+            preview = null;
         }
         finally { busy = false; }
     }
 
     private async Task Confirm()
     {
-        if (busy || preview is null || !preview.CanApply) return;
+        if (busy || preview is null || !preview.CanApplyWith(removeMissing)) return;
         busy = true;
         message = null;
         failed = false;
         try
         {
-            var result = await Importer.ApplyAsync(preview);
-            message = $"Imported: {result.Added} added, {result.Updated} updated, {result.Unchanged} unchanged. {result.Missing} missing {(result.Missing == 1 ? "tutor" : "tutors")} kept. Nothing was deleted.";
+            var result = await Importer.ApplyAsync(preview, removeMissing);
+            var missing = result.Removed > 0
+                ? $"{result.Removed} missing {(result.Removed == 1 ? "tutor" : "tutors")} taken off the roster"
+                : $"{result.Missing} missing {(result.Missing == 1 ? "tutor" : "tutors")} kept";
+            var joined = preview.SemesterName is null ? "" : $" {result.Joined} put on the {preview.SemesterName} roster.";
+            message = $"Imported: {result.Added} added, {result.Updated} updated, {result.Unchanged} unchanged.{joined} {missing}. Nothing was deleted.";
             preview = null;
+            file = null;
+            removeMissing = false;
+            semesters = await Semesters.ListAsync();
         }
         catch (RosterImportException ex)
         {
@@ -168,7 +262,7 @@
         finally { busy = false; }
     }
 
-    private void Clear() { preview = null; message = null; failed = false; }
+    private void Clear() { preview = null; file = null; removeMissing = false; message = null; failed = false; }
     private static string ActionClass(string action) => action switch { "Add" => "text-bg-success", "Update" => "text-bg-warning", _ => "text-bg-secondary" };
     private static RenderFragment Changed(string? before, string after) => before is not null && before != after
         ? @<text><span class="text-muted">@before</span> &rarr; @after</text>

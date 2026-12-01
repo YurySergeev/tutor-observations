@@ -8,7 +8,10 @@ public class TrackingException(string message) : Exception(message);
 
 // Reads and updates the tracking roster and observation forms for the current semester.
 // Pages call this instead of using the DbContext directly, so the rules live in one place.
-public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFactory, TimeProvider clock, SemesterService semesters, AuditLog audit)
+// Adding, editing, deleting and taking tutors off the roster are for GAs and the Dept Head only,
+// checked here as well as on the page.
+public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFactory, TimeProvider clock, SemesterService semesters, AuditLog audit,
+    ICurrentUser currentUser)
 {
     private DateTime Today => clock.GetLocalNow().Date;
 
@@ -98,7 +101,7 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
     public async Task<List<TutorRow>> GetRowsAsync(CancellationToken ct = default) =>
         await LoadRowsAsync(await CurrentSemesterIdAsync(ct), ct);
 
-    // Historical statistics read the same roster, with completion dates from the selected semester.
+    // Historical statistics read that semester's roster, with completion dates from that semester.
     // Editing the roster still goes through the current-semester methods below.
     public Task<List<TutorRow>> GetRowsForSemesterAsync(int semesterId, CancellationToken ct = default) =>
         LoadRowsAsync(semesterId, ct);
@@ -107,11 +110,11 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
 
-        var tutors = await db.Tutors.AsNoTracking()
+        var tutors = await SemesterRoster.TutorsOn(db, semesterId).AsNoTracking()
             .OrderBy(t => t.LastName).ThenBy(t => t.FirstName)
             .Select(t => new
             {
-                t.TutorId, t.LastName, t.FirstName, t.User, t.Status, t.Notes,
+                t.TutorId, t.LastName, t.FirstName, t.User, t.Status, t.Notes, t.Version,
                 Completed = t.Observations
                     .Where(o => o.Status == ObservationStatus.Completed && o.ObservationNumber != null && o.SemesterId == semesterId)
                     .Select(o => new { o.ObservationNumber, o.CompletedDate })
@@ -131,17 +134,19 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             CompletedCount = t.Completed.Count,
             Observ1 = t.Completed.FirstOrDefault(o => o.ObservationNumber == 1)?.CompletedDate,
             Observ2 = t.Completed.FirstOrDefault(o => o.ObservationNumber == 2)?.CompletedDate,
+            Version = t.Version,
         }).ToList();
     }
 
-    // Every tutor but PAs, with a status for the Observe now picker and their soonest open booking.
+    // Every tutor on this semester's roster but PAs, with a status for the Observe now picker and
+    // their soonest open booking.
     public async Task<List<ObserveNowRow>> ListObserveNowAsync(CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var semesterId = await CurrentSemesterIdAsync(ct);
         var today = Today;
 
-        var tutors = await db.Tutors.AsNoTracking()
+        var tutors = await SemesterRoster.TutorsOn(db, semesterId).AsNoTracking()
             .Where(t => t.Status != ObservationRules.StatusPa)
             .OrderBy(t => t.LastName).ThenBy(t => t.FirstName)
             .Select(t => new
@@ -169,16 +174,40 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
         }).ToList();
     }
 
+    // A new tutor joins the current semester's roster. A username that is already saved, for a tutor
+    // who is not on this semester's roster (back after a semester off), puts that tutor back on it
+    // with the names and status typed here, instead of making a second tutor.
     public Task AddTutorAsync(TutorRow row, CancellationToken ct = default) =>
         AuditedAsync(AuditActions.TutorAdd, NameOf(row), null, async () =>
         {
+            await RequireAdminAsync("add tutors");
             Validate(row);
+            await RefuseDatesWithoutSemesterAsync(row, ct);
             await using var db = await dbFactory.CreateDbContextAsync(ct);
-            await EnsureUsernameFreeAsync(db, row.User, exceptTutorId: null, ct);
+            var semester = await semesters.CurrentAsync(ct);
+            var user = row.User.Trim().ToLowerInvariant();
+            var saved = await db.Tutors.FirstOrDefaultAsync(t => t.User == user, ct);
+            if (saved is not null)
+            {
+                if (semester is null || await SemesterRoster.IsOnAsync(db, semester.SemesterId, saved.TutorId, ct))
+                {
+                    throw new TrackingException($"Another tutor already has the username '{user}'.");
+                }
+                await PutBackOnRosterAsync(db, saved, row, semester, ct);
+                return;
+            }
 
+            if (semester is not null)
+            {
+                await SemesterRoster.EnsureSavedAsync(db, semester.SemesterId, ct);
+            }
             var tutor = new Tutor();
             CopyRoster(row, tutor);
             db.Tutors.Add(tutor);
+            if (semester is not null)
+            {
+                db.SemesterTutors.Add(new SemesterTutor { SemesterId = semester.SemesterId, Tutor = tutor });
+            }
             var entry = await audit.AddAsync(db, new AuditRecord(AuditActions.TutorAdd, $"Added {tutor.TutorName} ({tutor.User})",
                 EntityType: nameof(Tutor),
                 Details: new { Username = tutor.User, Status = StatusName(tutor.Status), Observ1 = Day(row.Observ1), Observ2 = Day(row.Observ2) }));
@@ -189,19 +218,126 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             await SetObservationDatesAsync(db, tutor.TutorId, row, ct);
         });
 
+    private async Task PutBackOnRosterAsync(ApplicationDbContext db, Tutor tutor, TutorRow row, Semester semester, CancellationToken ct)
+    {
+        await SemesterRoster.EnsureSavedAsync(db, semester.SemesterId, ct);
+        var notes = tutor.Notes;
+        CopyRoster(row, tutor);
+        tutor.Notes ??= notes; // the add form starts with no notes; keep the saved ones
+        tutor.Version = Guid.NewGuid();
+        db.SemesterTutors.Add(new SemesterTutor { SemesterId = semester.SemesterId, TutorId = tutor.TutorId });
+        await audit.AddAsync(db, new AuditRecord(AuditActions.TutorRosterAdd,
+            $"Put {tutor.TutorName} ({tutor.User}) back on the {semester.Name} roster",
+            EntityType: nameof(Tutor), EntityId: tutor.TutorId.ToString(),
+            Details: new { Semester = semester.Name, Status = StatusName(tutor.Status) }));
+        await db.SaveChangesAsync(ct);
+        row.Id = tutor.TutorId;
+
+        await SetObservationDatesAsync(db, tutor.TutorId, row, ct);
+    }
+
+    // Saved tutors who are not on the current semester's roster (they left, or are taking a semester
+    // off), with the last semester they were on, for the grid's "Not on this semester's roster" list.
+    public async Task<List<OffRosterTutor>> ListOffRosterAsync(CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        if (await CurrentSemesterIdAsync(ct) is not { } semesterId)
+        {
+            return [];
+        }
+        var onRoster = SemesterRoster.TutorsOn(db, semesterId).Select(t => t.TutorId);
+        return await db.Tutors.AsNoTracking()
+            .Where(t => !onRoster.Contains(t.TutorId))
+            .OrderBy(t => t.LastName).ThenBy(t => t.FirstName)
+            .Select(t => new OffRosterTutor(
+                t.TutorId,
+                t.FirstName == "" ? t.LastName : t.LastName + ", " + t.FirstName,
+                t.User,
+                t.Status,
+                db.SemesterTutors.Where(r => r.TutorId == t.TutorId)
+                    .OrderByDescending(r => r.Semester.StartDate)
+                    .Select(r => r.Semester.Name)
+                    .FirstOrDefault()))
+            .ToListAsync(ct);
+    }
+
+    // Puts a saved tutor back on the current semester's roster, as they were. Their name and status
+    // are not changed; edit them in the grid afterwards if they need it.
+    public Task ReturnToRosterAsync(int tutorId, CancellationToken ct = default) =>
+        AuditedAsync(AuditActions.TutorRosterAdd, $"Tutor {tutorId}", tutorId, async () =>
+        {
+            await RequireAdminAsync("change the roster");
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var semester = await semesters.CurrentAsync(ct) ?? throw new TrackingException(SemesterService.NoSemesterYet);
+            var tutor = await db.Tutors.AsNoTracking().FirstOrDefaultAsync(t => t.TutorId == tutorId, ct)
+                ?? throw new TrackingException("That tutor no longer exists.");
+            if (await SemesterRoster.IsOnAsync(db, semester.SemesterId, tutorId, ct))
+            {
+                return; // already back, from another tab
+            }
+
+            await SemesterRoster.EnsureSavedAsync(db, semester.SemesterId, ct);
+            db.SemesterTutors.Add(new SemesterTutor { SemesterId = semester.SemesterId, TutorId = tutorId });
+            await audit.AddAsync(db, new AuditRecord(AuditActions.TutorRosterAdd,
+                $"Put {tutor.TutorName} ({tutor.User}) back on the {semester.Name} roster",
+                EntityType: nameof(Tutor), EntityId: tutorId.ToString(),
+                Details: new { Semester = semester.Name, Status = StatusName(tutor.Status) }));
+            await db.SaveChangesAsync(ct);
+        });
+
+    // Takes the tutor off the current semester's roster. Nothing is deleted: their observations and
+    // forms stay, and so does their place on earlier semesters' rosters.
+    public Task RemoveFromRosterAsync(int tutorId, CancellationToken ct = default) =>
+        AuditedAsync(AuditActions.TutorRosterRemove, $"Tutor {tutorId}", tutorId, async () =>
+        {
+            await RequireAdminAsync("change the roster");
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var semester = await semesters.CurrentAsync(ct)
+                ?? throw new TrackingException(SemesterService.NoSemesterYet);
+            var tutor = await db.Tutors.AsNoTracking().FirstOrDefaultAsync(t => t.TutorId == tutorId, ct)
+                ?? throw new TrackingException("That tutor no longer exists.");
+
+            await SemesterRoster.EnsureSavedAsync(db, semester.SemesterId, ct);
+            var onRoster = await db.SemesterTutors.Where(r => r.SemesterId == semester.SemesterId).ToListAsync(ct);
+            var entry = onRoster.FirstOrDefault(r => r.TutorId == tutorId);
+            if (entry is null)
+            {
+                return; // already off, from another tab
+            }
+            if (onRoster.Count == 1)
+            {
+                throw new TrackingException($"{tutor.TutorName} is the only tutor on the {semester.Name} roster, so they can't be taken off.");
+            }
+
+            db.SemesterTutors.Remove(entry);
+            await audit.AddAsync(db, new AuditRecord(AuditActions.TutorRosterRemove,
+                $"Took {tutor.TutorName} ({tutor.User}) off the {semester.Name} roster",
+                EntityType: nameof(Tutor), EntityId: tutorId.ToString(),
+                Details: new { Semester = semester.Name, Status = StatusName(tutor.Status) }));
+            await db.SaveChangesAsync(ct);
+        });
+
     // The entry lists the fields that changed, old and new, including the two observation dates.
     public Task UpdateTutorAsync(TutorRow row, CancellationToken ct = default) =>
         AuditedAsync(AuditActions.TutorEdit, NameOf(row), row.Id, async () =>
         {
+            await RequireAdminAsync("edit tutors");
             Validate(row);
+            await RefuseDatesWithoutSemesterAsync(row, ct);
             await using var db = await dbFactory.CreateDbContextAsync(ct);
             var tutor = await db.Tutors.FindAsync([row.Id], ct) ?? throw new TrackingException("That tutor no longer exists.");
+            // The grid row was loaded before someone else saved this tutor: theirs would be lost.
+            if (tutor.Version != row.Version)
+            {
+                throw new TrackingException(ChangedElsewhere(tutor.TutorName));
+            }
             await EnsureUsernameFreeAsync(db, row.User, row.Id, ct);
 
-            var before = new { tutor.LastName, tutor.FirstName, tutor.User, tutor.Status, tutor.Notes };
+            var before = new { tutor.LastName, tutor.FirstName, tutor.User, tutor.Status, tutor.Notes, Name = tutor.TutorName };
             var (observ1, observ2) = await CompletedDatesAsync(db, tutor.TutorId, ct);
 
             CopyRoster(row, tutor);
+            tutor.Version = Guid.NewGuid(); // the save checks the old value is still there
             var changes = AuditDetails.Changes(
                 ("Last name", before.LastName, tutor.LastName),
                 ("First name", before.FirstName, tutor.FirstName),
@@ -214,28 +350,51 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
                 changes is null ? $"Saved {tutor.TutorName} with no changes" : $"Edited {tutor.TutorName}: {string.Join(", ", changes.Keys)}",
                 EntityType: nameof(Tutor), EntityId: tutor.TutorId.ToString(), Details: changes));
 
-            await db.SaveChangesAsync(ct);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // Someone saved the same tutor between the check above and this save.
+                throw new TrackingException(ChangedElsewhere(before.Name));
+            }
             await SetObservationDatesAsync(db, tutor.TutorId, row, ct);
         });
 
-    public async Task DeleteTutorAsync(int tutorId, CancellationToken ct = default)
+    private static string ChangedElsewhere(string tutorName) =>
+        $"Someone else changed {tutorName} while you were editing, so your edit wasn't saved. The list now shows their version; make your change again.";
+
+    // For a tutor added by mistake. A tutor who has left is taken off the roster instead
+    // (RemoveFromRosterAsync), which keeps their history.
+    public Task DeleteTutorAsync(int tutorId, CancellationToken ct = default) =>
+        AuditedAsync(AuditActions.TutorDelete, $"Tutor {tutorId}", tutorId, async () =>
+        {
+            await RequireAdminAsync("delete tutors");
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var tutor = await db.Tutors.FirstOrDefaultAsync(t => t.TutorId == tutorId, ct);
+            if (tutor is null)
+            {
+                return;
+            }
+
+            var observations = await db.Observations.CountAsync(o => o.TutorId == tutorId, ct);
+
+            // Observations, their forms and the tutor's roster places are deleted with the tutor
+            // (cascade in the database).
+            db.Tutors.Remove(tutor);
+            await audit.AddAsync(db, new AuditRecord(AuditActions.TutorDelete,
+                $"Deleted {tutor.TutorName} ({tutor.User}) and {observations} {(observations == 1 ? "observation" : "observations")}",
+                EntityType: nameof(Tutor), EntityId: tutorId.ToString(),
+                Details: new { Username = tutor.User, Status = StatusName(tutor.Status), Observations = observations }));
+            await db.SaveChangesAsync(ct);
+        });
+
+    // How many observations deleting this tutor would delete with them, for the confirm step.
+    public async Task<int> CountObservationsAsync(int tutorId, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var tutor = await db.Tutors.FirstOrDefaultAsync(t => t.TutorId == tutorId, ct);
-        if (tutor is null)
-        {
-            return;
-        }
-
-        var observations = await db.Observations.CountAsync(o => o.TutorId == tutorId, ct);
-
-        // Observations and their forms are deleted with the tutor (cascade in the database).
-        db.Tutors.Remove(tutor);
-        await audit.AddAsync(db, new AuditRecord(AuditActions.TutorDelete,
-            $"Deleted {tutor.TutorName} ({tutor.User}) and {observations} {(observations == 1 ? "observation" : "observations")}",
-            EntityType: nameof(Tutor), EntityId: tutorId.ToString(),
-            Details: new { Username = tutor.User, Status = StatusName(tutor.Status), Observations = observations }));
-        await db.SaveChangesAsync(ct);
+        return await db.Observations.CountAsync(o => o.TutorId == tutorId, ct);
     }
 
     // Observ 1 / Observ 2 typed into the grid: complete, add or undo the matching observation.
@@ -246,7 +405,11 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             throw new TrackingException("Observ 2 can't be before Observ 1.");
         }
 
-        var semesterId = await CurrentSemesterIdAsync(ct);
+        // With no semester there is nothing to set: dates were refused up front (RefuseDatesWithoutSemesterAsync).
+        if (await CurrentSemesterIdAsync(ct) is not { } semesterId)
+        {
+            return;
+        }
         var observations = await db.Observations.Include(o => o.Form)
             .Where(o => o.TutorId == tutorId && o.SemesterId == semesterId)
             .ToListAsync(ct);
@@ -436,6 +599,42 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
 
+        // A submitted form is an evaluation on record: it stays submitted, and only the person who
+        // wrote it, a GA or the Dept Head can change it. The form's saved state is read here, never
+        // taken from the page's copy, and the person who wrote it stays its observer.
+        var wasSubmitted = false;
+        var (pageVersion, pageStatus) = (form.Version, form.Status);
+        if (form.Id != 0)
+        {
+            var savedForm = await db.ObservationForms.AsNoTracking()
+                .Where(f => f.Id == form.Id)
+                .Select(f => new { f.Status, f.ObserverId, f.Version })
+                .FirstOrDefaultAsync(ct)
+                ?? throw new TrackingException("This form was deleted. Reload the page.");
+            // The page loaded the form before someone else saved it: theirs would be lost.
+            if (savedForm.Version != form.Version)
+            {
+                throw new TrackingException(FormChangedElsewhere);
+            }
+            wasSubmitted = savedForm.Status == FormStatus.Submitted;
+            if (wasSubmitted && status != FormStatus.Submitted)
+            {
+                throw new TrackingException("This form has been submitted, so it can't go back to being a draft. Use Save changes instead.");
+            }
+            if (wasSubmitted && !await IsAdminAsync() && savedForm.ObserverId != (await currentUser.GetAsync()).UserId)
+            {
+                throw new TrackingException("This form has been submitted. Only the person who wrote it, a GA or the Dept Head can change it.");
+            }
+            form.ObserverId = savedForm.ObserverId ?? userId;
+        }
+        else
+        {
+            form.ObserverId = userId;
+        }
+
+        // Changing a submitted form keeps the version it replaces (ObservationFormRevision).
+        var replaced = wasSubmitted ? await SavedSnapshotAsync(db, form.Id, ct) : null;
+
         // The form comes back from the page detached, so the observation is loaded without it.
         var observation = observationId is int id
             ? await db.Observations.FirstOrDefaultAsync(o => o.ObservationId == id && o.TutorId == tutorId, ct)
@@ -443,10 +642,11 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
 
         if (observation is null)
         {
+            var semesterId = await CurrentSemesterIdAsync(ct) ?? throw new TrackingException(SemesterService.NoSemesterYet);
             observation = new Observation
             {
                 TutorId = tutorId,
-                SemesterId = await CurrentSemesterIdAsync(ct),
+                SemesterId = semesterId,
                 ProgramAssistantId = observerProgramAssistantId,
                 ScheduledDate = form.ObservedAt,
                 AppointmentType = dropIn ? AppointmentType.DropIn : null,
@@ -465,7 +665,6 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
         }
 
         form.Status = status;
-        form.ObserverId ??= userId;
         form.ObserverName ??= userName;
         if (form.Id == 0)
         {
@@ -478,23 +677,66 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             form.Observation = null!;
             db.ObservationForms.Update(form);
         }
+        // Update keeps the loaded value as the original, so the save also checks it is still the
+        // saved one: that catches a save that lands between the check above and this one.
+        form.Version = Guid.NewGuid();
+
+        // Keep the version this change replaces, unless nothing actually changed.
+        IReadOnlyList<string>? changedFields = null;
+        if (replaced is not null)
+        {
+            changedFields = replaced.ChangedFields(FormSnapshot.Of(form, observation.MeetingType));
+            if (changedFields.Count > 0)
+            {
+                var actor = await currentUser.GetAsync();
+                db.ObservationFormRevisions.Add(new ObservationFormRevision
+                {
+                    ObservationFormId = form.Id,
+                    ReplacedAt = clock.GetLocalNow().DateTime,
+                    ReplacedByUserId = actor.UserId,
+                    ReplacedByName = actor.UserName,
+                    Snapshot = replaced.ToJson(),
+                });
+            }
+        }
 
         var isNew = observation.ObservationId == 0;
         var entry = await audit.AddAsync(db, new AuditRecord(action,
-            status == FormStatus.Submitted
+            wasSubmitted
+                ? changedFields is { Count: 0 }
+                    ? $"Saved the submitted form for {tutorName} with no changes (Observation {observation.ObservationNumber})"
+                    : $"Changed the submitted form for {tutorName}, observed {form.ObservedAt:ddd d MMM h:mm tt} (Observation {observation.ObservationNumber}): {string.Join(", ", changedFields!)}"
+                : status == FormStatus.Submitted
                 ? $"Submitted the form for {tutorName}, observed {form.ObservedAt:ddd d MMM h:mm tt} (Observation {observation.ObservationNumber})"
                 : $"Saved a draft form for {tutorName}" + (isNew ? " (new observation)" : ""),
             EntityType: nameof(Observation), EntityId: isNew ? null : observation.ObservationId.ToString(),
-            Details: new { Number = observation.ObservationNumber, form.ObserverName, form.Location, NewObservation = isNew ? true : (bool?)null }));
+            Details: new
+            {
+                Number = observation.ObservationNumber, form.ObserverName, form.Location,
+                NewObservation = isNew ? true : (bool?)null, ChangedAfterSubmit = wasSubmitted ? true : (bool?)null,
+                ChangedFields = changedFields is { Count: > 0 } ? changedFields : null, // names only, never the text
+            }));
 
         try
         {
             await db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException) when (status == FormStatus.Submitted)
+        catch (DbUpdateException ex)
         {
-            // The unique (tutor, semester, number) index: someone completed one for this tutor at the same moment.
-            throw new TrackingException("Someone else just completed an observation for this tutor. Save again.");
+            // The page keeps its copy of the form, so put back what a retry has to match.
+            (form.Version, form.Status) = (pageVersion, pageStatus);
+            throw ex switch
+            {
+                // Someone saved this form between the check above and this save.
+                DbUpdateConcurrencyException => new TrackingException(FormChangedElsewhere),
+                // The unique (tutor, semester, number) index: someone completed one for this tutor at the same moment.
+                _ when status == FormStatus.Submitted =>
+                    new TrackingException("Someone else just completed an observation for this tutor. Save again."),
+                // A draft: the one-form-per-observation index (two people started this form at once), or
+                // the observation was deleted meanwhile.
+                _ => new TrackingException("The form couldn't be saved: someone else saved this observation at the same moment. "
+                    + "Your text is still on this page. Copy anything you need, reload the page, and save again."),
+            };
         }
 
         if (isNew)
@@ -504,10 +746,79 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
         return new SavedForm(observation.ObservationId, observation.ObservationNumber);
     }
 
+    // The form as it is saved now, read fresh (not the page's copy).
+    private static async Task<FormSnapshot> SavedSnapshotAsync(ApplicationDbContext db, int formId, CancellationToken ct)
+    {
+        var saved = await db.ObservationForms.AsNoTracking()
+            .Include(f => f.Scores)
+            .Include(f => f.Tasks)
+            .Include(f => f.Observation)
+            .FirstAsync(f => f.Id == formId, ct);
+        return FormSnapshot.Of(saved, saved.Observation.MeetingType);
+    }
+
+    // The earlier versions of an observation's form, newest first, each with the fields the change
+    // after it altered. Empty for a form that was never changed after it was submitted.
+    public async Task<List<FormRevisionView>> ListFormRevisionsAsync(int observationId, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var formId = await db.ObservationForms.AsNoTracking()
+            .Where(f => f.ObservationId == observationId)
+            .Select(f => (int?)f.Id)
+            .FirstOrDefaultAsync(ct);
+        if (formId is not { } id)
+        {
+            return [];
+        }
+
+        var revisions = await db.ObservationFormRevisions.AsNoTracking()
+            .Where(r => r.ObservationFormId == id)
+            .OrderBy(r => r.ReplacedAt).ThenBy(r => r.Id)
+            .ToListAsync(ct);
+        if (revisions.Count == 0)
+        {
+            return [];
+        }
+
+        var snapshots = revisions.Select(r => FormSnapshot.FromJson(r.Snapshot)).ToList();
+        var current = await SavedSnapshotAsync(db, id, ct);
+        return revisions
+            .Select((r, i) => new FormRevisionView(r.Id, r.ReplacedAt, r.ReplacedByName, snapshots[i],
+                snapshots[i].ChangedFields(i + 1 < snapshots.Count ? snapshots[i + 1] : current)))
+            .Reverse()
+            .ToList();
+    }
+
+    private const string FormChangedElsewhere =
+        "Someone else saved this form while you had it open, so your changes weren't saved. Your text is still on this page: "
+        + "copy what you need, reload the page to see their version, and make your changes again.";
+
     // ---- Helpers ---------------------------------------------------------------------------
 
     private async Task<int?> CurrentSemesterIdAsync(CancellationToken ct) =>
         (await semesters.CurrentAsync(ct))?.SemesterId;
+
+    // Observ 1 / Observ 2 create observations, which need a semester. Checked before anything is saved.
+    private async Task RefuseDatesWithoutSemesterAsync(TutorRow row, CancellationToken ct)
+    {
+        if ((row.Observ1 ?? row.Observ2) is not null && await CurrentSemesterIdAsync(ct) is null)
+        {
+            throw new TrackingException(SemesterService.NoSemesterYet);
+        }
+    }
+
+    // The page hides these actions from PAs; this stops a request that gets here anyway.
+    private async Task RequireAdminAsync(string doing)
+    {
+        if (!await IsAdminAsync())
+        {
+            throw new TrackingException($"Only Graduate Assistants and the Department Head can {doing}.");
+        }
+    }
+
+    // GAs and the Dept Head: they manage tutors and may correct anyone's submitted form.
+    private async Task<bool> IsAdminAsync() =>
+        (await currentUser.GetAsync()).Role is Roles.GraduateAssistant or Roles.DepartmentHead;
 
     // A TrackingException is a refusal with the reason the page shows: recorded, then passed on.
     private async Task AuditedAsync(string action, string what, int? entityId, Func<Task> work, string entityType = nameof(Tutor))

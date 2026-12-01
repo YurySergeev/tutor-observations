@@ -3,6 +3,8 @@
 @page "/observation"
 @page "/observationScheduling"
 @rendermode InteractiveServer
+@* Staff only: tutor names, progress and the observer table aren't for an account with no role. *@
+@attribute [Authorize(Roles = Roles.Staff)]
 
 @using TutorObservations.Web.Data.Statistics
 @using TutorObservations.Web.Data.Analytics
@@ -69,8 +71,8 @@ else
     @if (!IsCurrentSemester)
     {
         <p class="stat-foot mb-3">
-            Observation figures are for @stats.SemesterName. Tutor totals and New / Returning / PA groups use the current roster;
-            historical roster snapshots are not stored. Readiness for an ended semester is measured at its end date.
+            Observation figures and tutor totals are for @stats.SemesterName and its roster. New / Returning / PA groups use
+            each tutor's status today. Readiness for an ended semester is measured at its end date.
         </p>
     }
 
@@ -359,7 +361,7 @@ else
 
             @if (ResultsRequested)
             {
-                <TutorLookup Filter="@filter" Completed="@Done" Search="@Q" OnChanged="@LoadAsync" />
+                <TutorLookup Filter="@filter" Completed="@Done" Search="@Q" CanEdit="@isAdmin" OnChanged="@RefreshAfterGridChangeAsync" />
             }
             else
             {
@@ -528,11 +530,18 @@ else
     }
 
     // Observer figures are for GA and Dept Head; the service returns none without this.
-    private async Task LoadAsync()
+    // After a change on the tutor grid: new numbers, without the "Loading" swap that would take the
+    // grid, and the message it just showed, off the page.
+    private Task RefreshAfterGridChangeAsync() => LoadAsync(keepPage: true);
+
+    private async Task LoadAsync(bool keepPage = false)
     {
         var version = ++loadVersion;
         var selectedSemesterId = SemesterId;
-        loaded = false;
+        if (!keepPage)
+        {
+            loaded = false;
+        }
 
         var result = await StatisticsData.GetAsync(
             includeObservers: isAdmin,

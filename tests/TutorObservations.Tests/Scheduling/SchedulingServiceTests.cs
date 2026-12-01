@@ -170,7 +170,7 @@ public class SchedulingServiceTests : IDisposable
     {
         await service.ClaimAsync(10, 5, Now);
 
-        var marked = await service.MarkNoShowAsync(ClaimedObservationId(), now: Now.AddDays(3).AddHours(1));
+        var marked = await service.MarkNoShowAsync(ClaimedObservationId(), 5, false, now: Now.AddDays(3).AddHours(1));
         Assert.True(marked.Success);
 
         await using var db = factory.CreateDbContext();
@@ -186,7 +186,7 @@ public class SchedulingServiceTests : IDisposable
         await service.ClaimAsync(10, 5, Now);
         var when = Now.AddDays(3).AddHours(1);
 
-        var completed = await service.CompleteAsync(ClaimedObservationId(), now: when);
+        var completed = await service.CompleteAsync(ClaimedObservationId(), 5, false, now: when);
 
         Assert.True(completed.Success);
         await using var db = factory.CreateDbContext();
@@ -194,6 +194,26 @@ public class SchedulingServiceTests : IDisposable
         Assert.Equal(ObservationStatus.Completed, observation.Status);
         Assert.Equal(when, observation.CompletedDate);
         Assert.Equal(1, observation.ObservationNumber);
+    }
+
+    [Fact]
+    public async Task Only_the_observer_or_an_admin_can_complete_or_mark_a_no_show()
+    {
+        await service.ClaimAsync(10, 5, Now);
+        var after = Now.AddDays(3).AddHours(1);
+
+        var notMine = await service.CompleteAsync(ClaimedObservationId(), 6, false, after);
+        var notMineEither = await service.MarkNoShowAsync(ClaimedObservationId(), 6, false, after);
+
+        Assert.False(notMine.Success);
+        Assert.False(notMineEither.Success);
+        Assert.Contains("your own", notMine.Error);
+        await using (var db = factory.CreateDbContext())
+        {
+            Assert.Equal(ObservationStatus.Scheduled, (await db.Observations.SingleAsync()).Status);
+        }
+
+        Assert.True((await service.CompleteAsync(ClaimedObservationId(), 6, true, after)).Success); // a GA or the Dept Head
     }
 
     [Fact]
@@ -211,7 +231,7 @@ public class SchedulingServiceTests : IDisposable
         await service.ClaimAsync(10, 5, Now);
         var claimed = ClaimedObservationId();
 
-        Assert.True((await service.CompleteAsync(claimed, Now.AddDays(3).AddHours(1))).Success);
+        Assert.True((await service.CompleteAsync(claimed, 5, false, Now.AddDays(3).AddHours(1))).Success);
 
         await using var check = factory.CreateDbContext();
         Assert.Equal(2, (await check.Observations.SingleAsync(o => o.ObservationId == claimed)).ObservationNumber);
@@ -222,7 +242,7 @@ public class SchedulingServiceTests : IDisposable
     {
         await service.ClaimAsync(10, 5, Now);
 
-        var tooEarly = await service.CompleteAsync(ClaimedObservationId(), now: Now);
+        var tooEarly = await service.CompleteAsync(ClaimedObservationId(), 5, false, now: Now);
 
         Assert.False(tooEarly.Success);
         Assert.Contains("has not started", tooEarly.Error);

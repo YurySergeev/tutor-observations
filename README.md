@@ -12,14 +12,15 @@ Department Head can sign in.
 
 | Page | Who | What it is for |
 |---|---|---|
-| Statistics | everyone | Semester progress: tutors with none / one / both observations, observations by status, pace per week. **Look up an observation** opens the tutor grid (add, edit, delete tutors; open a tutor's form). |
-| Calendar | everyone | Month view of observations and of appointments free to claim. Claim or cancel from the day dialog. |
+| Statistics | PA and above | Semester progress for the tutors on that semester's roster: none / one / both observations, observations by status, pace per week. **Look up an observation** opens the tutor grid to open a tutor's form; GAs and the Dept Head can also add, edit, take off the roster, put back or delete tutors there. |
+| Calendar | PA and above | Month view of observations and of appointments free to claim. Claim or cancel from the day dialog. |
 | Observe Now | PA and above | Record an observation of any tutor right now, without an appointment. |
 | Find a Session | PA and above | Imported appointments for the week, in priority order (new tutors with none first). Claim one to observe it. |
 | My Schedule | PA and above | Your claimed observations (complete, no-show, cancel) and your weekly availability. |
-| Import Appointments | GA, Dept Head | Upload the Navigate CSV; preview, then apply. |
+| Import Appointments | GA, Dept Head | Upload the Navigate CSV; preview, then apply. Tutors with appointments who are off the roster are listed and, by default, put back on it. |
 | Reports | GA, Dept Head | Two CSV downloads: tutor progress and observation detail. |
-| Semesters | GA, Dept Head | Add or edit semesters; start a new one. |
+| Semesters | GA, Dept Head | Add or edit semesters; start a new one, which carries the roster over. |
+| Import Roster | GA, Dept Head | Upload the tutor roster CSV for a semester; everyone in it goes on that semester's roster, and the tutors who left can be taken off it (their history stays). |
 | Users | GA, Dept Head | Add accounts one at a time or by pasting a list; email the one-time password link or copy it; lock or unlock. |
 | Activity | GA, Dept Head | The audit log: who did what and when. |
 

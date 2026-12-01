@@ -28,9 +28,10 @@ public static class CsvWriter
             return "";
         }
 
-        // A leading = + - or @ makes Excel treat the cell as a formula. Staff notes are free text
-        // typed by PAs, so prefix an apostrophe, which Excel strips on display.
-        if (text[0] is '=' or '+' or '-' or '@')
+        // A leading = + - or @ makes Excel treat the cell as a formula, and so can a tab or carriage
+        // return in front of one (OWASP's CSV injection list). Staff notes are free text typed by
+        // PAs, so prefix an apostrophe, which Excel strips on display.
+        if (text[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
         {
             text = "'" + text;
         }

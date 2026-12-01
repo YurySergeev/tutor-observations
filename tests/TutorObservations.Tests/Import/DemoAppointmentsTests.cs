@@ -83,7 +83,7 @@ public sealed class DemoAppointmentsTests : IDisposable
 
         var now = Today.AddHours(8); // before the first appointment of the day
         var clock = new FakeTimeProvider(new DateTimeOffset(now, TimeSpan.Zero));
-        var tutors = (await new TrackingService(factory, clock, new SemesterService(factory, clock, TestAudit.Log(factory, clock)), TestAudit.Log(factory, clock)).GetRowsAsync())
+        var tutors = (await new TrackingService(factory, clock, new SemesterService(factory, clock, TestAudit.Log(factory, clock)), TestAudit.Log(factory, clock), new FixedCurrentUser(TestAudit.Ga)).GetRowsAsync())
             .ToDictionary(t => t.Id);
         await using var db = factory.CreateDbContext();
         var sessions = await db.TutoringSessions.AsNoTracking().ToListAsync();

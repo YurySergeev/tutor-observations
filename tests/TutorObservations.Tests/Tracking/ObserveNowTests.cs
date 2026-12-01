@@ -52,7 +52,7 @@ public sealed class ObserveNowTests : IDisposable
         var clock = new FakeTimeProvider(new DateTimeOffset(Now, TimeSpan.Zero));
         clock.SetLocalTimeZone(TimeZoneInfo.Utc);
         var semesters = new SemesterService(factory, clock, TestAudit.Log(factory, clock));
-        tracking = new TrackingService(factory, clock, semesters, TestAudit.Log(factory, clock));
+        tracking = new TrackingService(factory, clock, semesters, TestAudit.Log(factory, clock), new FixedCurrentUser(TestAudit.Ga));
         scheduling = new SchedulingService(factory, semesters, TestAudit.Log(factory, clock));
 
         using var db = factory.CreateDbContext();
@@ -156,7 +156,7 @@ public sealed class ObserveNowTests : IDisposable
 
         var wednesday = await ObserveNowAsync(FormStatus.Submitted, Now);
         var claim = ClaimId(thursday);
-        Assert.True((await scheduling.CompleteAsync(claim, new DateTime(2026, 11, 5, 10, 0, 0))).Success);
+        Assert.True((await scheduling.CompleteAsync(claim, 5, false, new DateTime(2026, 11, 5, 10, 0, 0))).Success);
 
         Assert.Equal(2, wednesday.ObservationNumber);
         await using var db = Db();

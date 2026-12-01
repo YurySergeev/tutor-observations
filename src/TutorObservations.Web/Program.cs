@@ -78,7 +78,7 @@ builder.Services.AddIdentityCore<ApplicationUser>(options =>
         options.SignIn.RequireConfirmedAccount = true;
         options.Stores.SchemaVersion = IdentitySchemaVersions.Version3;
         options.User.RequireUniqueEmail = true;
-        options.Password.RequiredLength = 10;
+        options.Password.RequiredLength = PasswordRules.MinimumLength; // upper, lower, digit and symbol: Identity's defaults
         options.Lockout.MaxFailedAccessAttempts = 5;
         options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
     })
@@ -86,6 +86,9 @@ builder.Services.AddIdentityCore<ApplicationUser>(options =>
     .AddEntityFrameworkStores<ApplicationDbContext>()
     .AddSignInManager()
     .AddDefaultTokenProviders();
+
+// At most SignIn:MaxPostsPerMinute posts of the sign-in and password-reset forms from one address.
+builder.Services.AddSignInRateLimit(builder.Configuration);
 
 // One-time password links stay valid this many days, whether emailed or copied from the Users page;
 // 3 days covers a weekend.
@@ -135,6 +138,10 @@ if (!builder.Environment.IsDevelopment())
         .SetApplicationName("TutorObservations")
         .PersistKeysToDbContext<ApplicationDbContext>();
 
+    // Browsers remember to use HTTPS only for a year (the template default is 30 days). Not for
+    // subdomains: the site lives on a shared Azure domain.
+    builder.Services.AddHsts(options => options.MaxAge = TimeSpan.FromDays(365));
+
     // The host (Azure Container Apps) terminates HTTPS and forwards plain HTTP to the app.
     builder.Services.Configure<ForwardedHeadersOptions>(options =>
     {
@@ -175,11 +182,16 @@ else
 {
     app.UseForwardedHeaders();
     app.UseExceptionHandler("/Error", createScopeForErrors: true);
-    // The default HSTS value is 30 days. You may want to change this for production scenarios, see https://aka.ms/aspnetcore-hsts.
-    app.UseHsts();
+    app.UseHsts(); // a year (AddHsts above)
 }
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseHttpsRedirection();
+
+// No framing by other sites, nosniff, Referrer-Policy and a Content-Security-Policy.
+app.UseMiddleware<SecurityHeadersMiddleware>(app.Environment.IsDevelopment());
+
+// After UseForwardedHeaders, so the limit is per browser address and not per Azure's proxy.
+app.UseRateLimiter();
 
 // Explicit so that re-executed status-code pages (/not-found) also go through authorization.
 app.UseAuthentication();
@@ -189,7 +201,8 @@ app.UseAntiforgery();
 
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
-    .AddInteractiveServerRenderMode();
+    // Blazor sends its own "frame-ancestors 'self'" policy; match SecurityHeadersMiddleware's 'none'.
+    .AddInteractiveServerRenderMode(options => options.ContentSecurityFrameAncestorsPolicy = "'none'");
 
 // Add additional endpoints required by the Identity /Account Razor components.
 app.MapAdditionalIdentityEndpoints();

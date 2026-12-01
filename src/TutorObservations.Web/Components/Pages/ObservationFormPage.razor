@@ -1,6 +1,6 @@
 @page "/observation/{TutorId:int}"
 @rendermode InteractiveServer
-@attribute [Authorize]
+@attribute [Authorize(Roles = Roles.Staff)]
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
 @using System.Security.Claims
@@ -12,6 +12,7 @@
 @using TutorObservations.Web.Data.Scheduling
 @inject SchedulingService Scheduling
 @inject NavigationManager Navigation
+@inject ILogger<ObservationFormPage> Log
 
 <PageTitle>@(tutor is null ? "Observation form" : $"{tutor.TutorName} observation") · Tutoring Observation Platform</PageTitle>
 
@@ -97,6 +98,15 @@ else
         <RadzenBadge Text="@form.Status" BadgeStyle="@(form.Status == "Submitted" ? BadgeStyle.Success : BadgeStyle.Warning)" />
     </div>
 
+    @if (Locked)
+    {
+        <div class="alert alert-secondary no-print" role="status">
+            This form was submitted by @form.ObserverName. Only they, a GA or the Dept Head can change it.
+        </div>
+    }
+
+    @* Disabled while locked: a submitted form someone else wrote is read-only here (TrackingService checks again). *@
+    <fieldset disabled="@Locked">
     <RadzenCard class="mb-3">
         <h4>Details</h4>
         <div class="row g-3">
@@ -233,16 +243,50 @@ else
         <RadzenTextBox @bind-Value="form.ActionStep1" Placeholder="1. Action step" Style="width:100%" class="mb-2" />
         <RadzenTextBox @bind-Value="form.ActionStep2" Placeholder="2. Action step" Style="width:100%" />
     </RadzenCard>
+    </fieldset>
 
     @if (!string.IsNullOrEmpty(message))
     {
         <div class="alert alert-info">@message</div>
     }
 
-    <div class="no-print d-flex gap-2 mb-5">
-        <RadzenButton Text="Save draft" ButtonStyle="ButtonStyle.Light" Disabled="@saving" Click="@(() => Save(FormStatus.Draft))" />
-        <RadzenButton Text="Submit" ButtonStyle="ButtonStyle.Success" Disabled="@saving" Click="@(() => Save(FormStatus.Submitted))" />
-    </div>
+    @if (!Locked)
+    {
+        <div class="no-print d-flex gap-2 mb-5">
+            @if (form.Status == FormStatus.Submitted)
+            {
+                @* A submitted form stays submitted: changes are saved as a correction, never as a draft. *@
+                <RadzenButton Text="Save changes" ButtonStyle="ButtonStyle.Success" Disabled="@saving" Click="@(() => Save(FormStatus.Submitted))" />
+            }
+            else
+            {
+                <RadzenButton Text="Save draft" ButtonStyle="ButtonStyle.Light" Disabled="@saving" Click="@(() => Save(FormStatus.Draft))" />
+                <RadzenButton Text="Submit" ButtonStyle="ButtonStyle.Success" Disabled="@saving" Click="@(() => Save(FormStatus.Submitted))" />
+            }
+        </div>
+    }
+
+    @if (revisions.Count > 0)
+    {
+        <RadzenCard class="mb-5 no-print">
+            <h4>Earlier versions</h4>
+            <p class="text-muted">
+                This form was changed after it was submitted. Each version it replaced is kept here as it was, newest first.
+            </p>
+            @foreach (var revision in revisions)
+            {
+                <details class="mb-2 border rounded p-2">
+                    <summary>
+                        Before the change on @revision.ReplacedAt.ToString("ddd M/d/yyyy h:mm tt") by @(revision.ReplacedBy ?? "someone")
+                        <span class="text-muted">&middot; changed: @string.Join(", ", revision.ChangedFields)</span>
+                    </summary>
+                    <div class="mt-2">
+                        <FormSnapshotView Snapshot="@revision.Before" Changed="@revision.ChangedFields" />
+                    </div>
+                </details>
+            }
+        </RadzenCard>
+    }
 }
 
 @code {
@@ -266,6 +310,7 @@ else
     private Tutor? tutor;
     private ObservationForm form = new();
     private PreviousGoal? previousGoal;
+    private List<FormRevisionView> revisions = [];   // earlier versions of a submitted form that was changed
     private FormTabs tabs = new([], null);
     private int? currentId;      // the observation being edited; null = a new one, created on first save
     private bool onNext;         // the Next / New observation tab is selected
@@ -276,12 +321,17 @@ else
     private string observerId = "";
     private string observerName = "";
     private int observerProgramAssistantId;
+    private bool isAdmin;
+
+    // A submitted form someone else wrote: only a GA or the Dept Head may change it.
+    private bool Locked => form.Status == FormStatus.Submitted && !isAdmin && form.ObserverId != observerId;
 
     protected override async Task OnInitializedAsync()
     {
         var auth = await AuthState.GetAuthenticationStateAsync();
         observerId = auth.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "";
         observerName = auth.User.Identity?.Name ?? "";
+        isAdmin = auth.User.IsInRole(Roles.GraduateAssistant) || auth.User.IsInRole(Roles.DepartmentHead);
 
         if (await Scheduling.GetOrCreateObserverIdAsync(observerId, observerName) is not { } paId)
         {
@@ -327,6 +377,9 @@ else
         onNext = next || loaded.ObservationId is null;
         form = loaded.Form;
         previousGoal = loaded.PreviousGoal;
+        revisions = loaded.ObservationId is int loadedId && form.Status == FormStatus.Submitted
+            ? await Tracking.ListFormRevisionsAsync(loadedId)
+            : [];
 
         meetingType = loaded.MeetingType;
         var isNew = form.Id == 0;
@@ -352,8 +405,12 @@ else
         postDate = form.PostMeetingDate;
     }
 
-    private static void Pick(EvalScore score, int rating)
-        => score.Rating = score.Rating == rating ? null : rating;
+    // The rubric cells are table cells, which a disabled fieldset does not stop.
+    private void Pick(EvalScore score, int rating)
+    {
+        if (Locked) return;
+        score.Rating = score.Rating == rating ? null : rating;
+    }
 
     private async Task Save(string status)
     {
@@ -379,9 +436,9 @@ else
         }
 
         saving = true;
+        var wasSubmitted = form.Status == FormStatus.Submitted;
         try
         {
-            form.ObserverId = observerId;
             if (string.IsNullOrWhiteSpace(form.ObserverName)) form.ObserverName = observerName;
             form.ObservedAt = observedAt ?? Clock.GetLocalNow().DateTime;
             form.PostMeetingDate = postDate;
@@ -395,13 +452,23 @@ else
             await Load(saved.ObservationId, next: false);
             Navigation.NavigateTo($"observation/{TutorId}?observation={saved.ObservationId}", replace: true);
 
-            message = status == FormStatus.Submitted
+            message = wasSubmitted
+                ? $"Saved your changes to Observation {saved.ObservationNumber}."
+                : status == FormStatus.Submitted
                 ? $"Submitted as Observation {saved.ObservationNumber}. It now shows on the tutor list."
                 : "Draft saved.";
         }
         catch (TrackingException ex)
         {
             message = ex.Message;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A database timeout (it may be waking up) or another fault. Without this the page would
+            // end with "An unhandled error has occurred" and everything typed would be lost.
+            Log.LogError(ex, "Could not save the observation form for tutor {TutorId}", TutorId);
+            message = "The form couldn't be saved just now. Your text is still on this page: wait a moment and save again. "
+                + "If it keeps failing, copy what you wrote before leaving the page.";
         }
         finally
         {

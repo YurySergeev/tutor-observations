@@ -39,6 +39,8 @@ public static class AuditActions
     public const string TutorAdd = "tutor.add";
     public const string TutorEdit = "tutor.edit";
     public const string TutorDelete = "tutor.delete";
+    public const string TutorRosterAdd = "tutor.roster-add";
+    public const string TutorRosterRemove = "tutor.roster-remove";
 
     // Observation forms (Observe now saves through the same path)
     public const string FormSaveDraft = "form.save-draft";
@@ -87,6 +89,8 @@ public static class AuditActions
         new(TutorAdd, "Tutors", "Added a tutor"),
         new(TutorEdit, "Tutors", "Edited a tutor"),
         new(TutorDelete, "Tutors", "Deleted a tutor"),
+        new(TutorRosterAdd, "Tutors", "Put a tutor back on the roster"),
+        new(TutorRosterRemove, "Tutors", "Took a tutor off the roster"),
 
         new(FormSaveDraft, "Forms", "Saved a form draft"),
         new(FormSubmit, "Forms", "Submitted a form"),

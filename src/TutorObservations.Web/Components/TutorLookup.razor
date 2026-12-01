@@ -1,9 +1,11 @@
 @using TutorObservations.Web.Data.Tracking
 @inject TrackingService Tracking
 @inject TimeProvider Clock
+@inject ILogger<TutorLookup> Log
 
 @* The tutor grid, shown on the Statistics page once someone asks for it. The page decides which
-   tutors (filter, progress, search text); adding, editing and deleting a tutor happen here. *@
+   tutors (filter, progress, search text); adding, editing, taking off the roster and deleting a
+   tutor happen here, for GAs and the Dept Head only (CanEdit; TrackingService checks again). *@
 
 <style>
     /* Let long text wrap instead of ending in "..." */
@@ -14,8 +16,11 @@
 </style>
 
 <div class="d-flex flex-wrap gap-3 align-items-center mb-2">
-    <RadzenButton Text="Add Tutor" Icon="add" Click="@AddRow" />
-    <span role="status">@shown.Count of @rows.Count tutors</span>
+    @if (CanEdit)
+    {
+        <RadzenButton Text="Add Tutor" Icon="add" Click="@AddRow" />
+    }
+    <span role="status">@shown.Count of @rows.Count tutors on this semester's roster</span>
     <span class="d-flex flex-wrap gap-2">
         <RadzenBadge BadgeStyle="BadgeStyle.Danger" Text="No Obs." />
         <RadzenBadge Text="1 Complete Obs." Style="background:#fff2a8;color:#000" />
@@ -24,9 +29,32 @@
     </span>
 </div>
 
+@if (CanEdit)
+{
+    <p class="small text-secondary mb-2">
+        Tutor left? Use the person icon to take them off this semester's roster; their observations stay.
+        To bring one back, use <strong>Put back</strong> under the list. Delete is only for a tutor added by mistake.
+    </p>
+}
+
 @if (error is not null)
 {
     <div class="alert alert-danger" role="alert">@error</div>
+}
+@if (notice is not null)
+{
+    <div class="alert alert-info" role="status">@notice</div>
+}
+@if (deleting is not null)
+{
+    <div class="alert alert-danger" role="alertdialog" aria-labelledby="delete-tutor-title">
+        <p class="mb-2" id="delete-tutor-title">
+            <strong>Delete @deleting.TutorName for good?</strong>@DeleteWarning
+        </p>
+        <p class="mb-2 small">If they have left, take them off the roster instead: that keeps their history.</p>
+        <button type="button" class="btn btn-sm btn-danger" @onclick="ConfirmDelete">Delete</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary ms-1" @onclick="() => deleting = null">Cancel</button>
+    </div>
 }
 
 <div style="overflow-x:auto">
@@ -107,10 +135,14 @@
             </Template>
         </RadzenDataGridColumn>
 
-        <RadzenDataGridColumn TItem="TutorRow" Sortable="false" Filterable="false" Width="110px">
+        <RadzenDataGridColumn TItem="TutorRow" Sortable="false" Filterable="false" Width="150px" Visible="@CanEdit">
             <Template Context="obs">
-                <RadzenButton Icon="edit" Size="ButtonSize.Small" Click="@(args => EditRow(obs))" />
-                <RadzenButton Icon="delete" Size="ButtonSize.Small" ButtonStyle="ButtonStyle.Danger" Click="@(args => DeleteRow(obs))" />
+                <RadzenButton Icon="edit" Size="ButtonSize.Small" Click="@(args => EditRow(obs))"
+                              title="Edit" aria-label="@($"Edit {obs.TutorName}")" />
+                <RadzenButton Icon="person_remove" Size="ButtonSize.Small" ButtonStyle="ButtonStyle.Light" Click="@(args => RemoveFromRoster(obs))"
+                              title="Take off this semester's roster" aria-label="@($"Take {obs.TutorName} off this semester's roster")" />
+                <RadzenButton Icon="delete" Size="ButtonSize.Small" ButtonStyle="ButtonStyle.Danger" Click="@(args => AskDelete(obs))"
+                              title="Delete" aria-label="@($"Delete {obs.TutorName}")" />
             </Template>
             <EditTemplate Context="obs">
                 <RadzenButton Icon="check" Size="ButtonSize.Small" Click="@(args => SaveRow(obs))" />
@@ -120,6 +152,36 @@
     </Columns>
 </RadzenDataGrid>
 </div>
+
+@if (CanEdit && offRoster.Count > 0)
+{
+    <details class="mt-3" id="off-roster">
+        <summary><strong>Not on this semester's roster (@offRoster.Count)</strong></summary>
+        <p class="small text-secondary mt-2 mb-2">
+            Saved tutors who left or are taking a semester off. Their observations are kept. Put one back to
+            count them in this semester again.
+        </p>
+        <table class="table table-sm align-middle" style="max-width:52rem">
+            <thead>
+                <tr><th scope="col">Tutor</th><th scope="col">Kent username</th><th scope="col" title="The newest semester whose roster they are on, which can be next term's">Newest roster</th><th scope="col"></th></tr>
+            </thead>
+            <tbody>
+                @foreach (var tutor in offRoster)
+                {
+                    <tr>
+                        <td><a href="@($"/observation/{tutor.Id}")">@tutor.TutorName</a>@(tutor.Status == ObservationRules.StatusPa ? " (PA)" : "")</td>
+                        <td>@tutor.User</td>
+                        <td>@(tutor.LastOnRoster ?? "None")</td>
+                        <td class="text-end">
+                            <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => PutBack(tutor)"
+                                    aria-label="@($"Put {tutor.TutorName} back on this semester's roster")">Put back</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </details>
+}
 
 @code {
     // One of ObservationRules.Filters.
@@ -134,15 +196,22 @@
     // A tutor was added, changed or deleted, so the numbers above the grid are out of date.
     [Parameter] public EventCallback OnChanged { get; set; }
 
+    // GAs and the Dept Head: show Add, Edit, Take off roster and Delete.
+    [Parameter] public bool CanEdit { get; set; }
+
     private RadzenDataGrid<TutorRow>? grid;
 
     private readonly string[] statuses = { ObservationRules.StatusNew, ObservationRules.StatusPa };
     private string? error;
+    private string? notice;
+    private TutorRow? deleting;
+    private int deletingObservations;
     private bool loaded;
     private (string Filter, int? Completed, string? Search) applied;
 
     private List<TutorRow> rows = new();
     private List<TutorRow> shown = new();
+    private List<OffRosterTutor> offRoster = new();
 
     protected override async Task OnParametersSetAsync()
     {
@@ -150,6 +219,7 @@
         {
             loaded = true;
             rows = await Tracking.GetRowsAsync();
+            offRoster = CanEdit ? await Tracking.ListOffRosterAsync() : [];
         }
         else if (applied == (Filter, Completed, Search))
         {
@@ -175,6 +245,7 @@
     private async Task Reload()
     {
         rows = await Tracking.GetRowsAsync();
+        offRoster = CanEdit ? await Tracking.ListOffRosterAsync() : [];
         ApplyView();
         if (grid is not null)
         {
@@ -183,18 +254,34 @@
     }
 
     // Runs a database change; on a rule violation shows the message and reloads the grid from the database.
-    private async Task Run(Func<Task> change)
+    private async Task Run(Func<Task> change, string? done = null)
     {
         error = null;
+        notice = null;
         try
         {
             await change();
+            notice = done;
         }
         catch (TrackingException ex)
         {
             error = ex.Message;
         }
-        await Reload();
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A database timeout or another fault: say so instead of ending the page.
+            Log.LogError(ex, "Could not save a change on the tutor grid");
+            error = "That change couldn't be saved just now. Wait a moment and try again.";
+        }
+        try
+        {
+            await Reload();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.LogError(ex, "Could not reload the tutor grid");
+            error ??= "The list couldn't be reloaded. Refresh the page.";
+        }
         await OnChanged.InvokeAsync();
     }
 
@@ -232,7 +319,42 @@
         await Reload();   // throws away unsaved changes (and a canceled new row)
     }
 
-    private async Task DeleteRow(TutorRow obs) => await Run(() => Tracking.DeleteTutorAsync(obs.Id));
+    // After the bold question; one string so the spaces between the sentences survive Blazor's
+    // whitespace trimming.
+    private string DeleteWarning => (deletingObservations > 0
+        ? $" This also deletes their {deletingObservations} {(deletingObservations == 1 ? "observation" : "observations")} and forms, from every semester."
+        : "") + " It can't be undone.";
+
+    // First click: say what deleting would take with it. Delete happens in ConfirmDelete.
+    private async Task AskDelete(TutorRow obs)
+    {
+        error = null;
+        notice = null;
+        try
+        {
+            deletingObservations = await Tracking.CountObservationsAsync(obs.Id);
+            deleting = obs;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.LogError(ex, "Could not count a tutor's observations before deleting");
+            error = "Couldn't check that tutor's observations just now. Try again in a moment.";
+        }
+    }
+
+    private async Task ConfirmDelete()
+    {
+        if (deleting is not { } tutor) return;
+        deleting = null;
+        await Run(() => Tracking.DeleteTutorAsync(tutor.Id), $"Deleted {tutor.TutorName}.");
+    }
+
+    private async Task RemoveFromRoster(TutorRow obs) =>
+        await Run(() => Tracking.RemoveFromRosterAsync(obs.Id),
+            $"Took {obs.TutorName} off this semester's roster. Their observations are kept; Put back under the list brings them back.");
+
+    private async Task PutBack(OffRosterTutor tutor) =>
+        await Run(() => Tracking.ReturnToRosterAsync(tutor.Id), $"Put {tutor.TutorName} back on this semester's roster.");
 
     private async Task OnUpdateRow(TutorRow obs) => await Run(() => Tracking.UpdateTutorAsync(obs));
 

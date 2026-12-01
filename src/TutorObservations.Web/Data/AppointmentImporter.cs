@@ -22,7 +22,14 @@ public class ImportPreview
     // Reported only: the importer never cancels anything, because an export that covers part of a
     // day would otherwise delete real appointments and the observations booked on them.
     public List<string> MissingFromExport { get; } = new();
+
+    // Tutors with appointments in this file who are not on that semester's roster (taken off it, or
+    // never put on). Their appointments are saved either way, but can't be claimed and count nowhere
+    // until the tutor is back on it, which ApplyAsync does unless told not to.
+    public List<OffRosterAppointments> OffRoster { get; } = new();
 }
+
+public sealed record OffRosterAppointments(int TutorId, string TutorName, int SemesterId, string SemesterName, int Appointments);
 
 public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory, AuditLog audit)
 {
@@ -133,13 +140,58 @@ public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory
         p.ToUpdate = plan.Update.Count;
         p.MissingFromExport.AddRange(plan.Missing.Select(Describe));
         p.Unchanged = plan.Unchanged;
+        p.OffRoster.AddRange(await OffRosterAsync(db, p.Rows));
         return p;
     }
 
-    // Saves the changes: adds new sessions, updates changed ones, cancels ones missing from the file.
-    public async Task<(int Added, int Updated)> ApplyAsync(ImportPreview preview)
+    // Groups the file's appointments by tutor and semester (by appointment date), and keeps the
+    // tutors who are not on that semester's roster.
+    private static async Task<List<OffRosterAppointments>> OffRosterAsync(ApplicationDbContext db, List<ParsedSession> rows)
+    {
+        if (rows.Count == 0) return [];
+        var semesters = await db.Semesters.AsNoTracking().ToListAsync();
+        var tutorIds = rows.Select(r => r.TutorId).Distinct().ToList();
+        var onRoster = await SemesterRoster.CheckerAsync(db, tutorIds);
+
+        var off = rows
+            .Select(r => (r.TutorId, Semester: SemesterService.ForDate(semesters, r.StartsAt)))
+            .Where(x => x.Semester is not null && !onRoster(x.Semester.SemesterId, x.TutorId))
+            .GroupBy(x => (x.TutorId, x.Semester!.SemesterId, x.Semester.Name))
+            .ToList();
+        if (off.Count == 0) return [];
+
+        var offIds = off.Select(g => g.Key.TutorId).Distinct().ToList();
+        var names = await db.Tutors.AsNoTracking().Where(t => offIds.Contains(t.TutorId))
+            .ToDictionaryAsync(t => t.TutorId, t => t.TutorName);
+        return off
+            .Select(g => new OffRosterAppointments(g.Key.TutorId, names[g.Key.TutorId], g.Key.SemesterId, g.Key.Name, g.Count()))
+            .OrderBy(o => o.TutorName)
+            .ToList();
+    }
+
+    // Saves the changes: adds new sessions and updates changed ones. putBackOnRoster: tutors in
+    // preview.OffRoster go back on that semester's roster, since Navigate says they are tutoring.
+    // Returns how many appointments were added and updated, and how many tutors were put back.
+    public async Task<(int Added, int Updated, int PutBack)> ApplyAsync(ImportPreview preview, bool putBackOnRoster = true)
     {
         await using var db = await factory.CreateDbContextAsync();
+
+        var putBack = new List<string>();
+        if (putBackOnRoster && preview.OffRoster.Count > 0)
+        {
+            // A semester from before rosters existed counts everyone; save that list first.
+            foreach (var semesterId in preview.OffRoster.Select(o => o.SemesterId).Distinct())
+            {
+                await SemesterRoster.EnsureSavedAsync(db, semesterId);
+            }
+            var onRoster = await SemesterRoster.CheckerAsync(db, preview.OffRoster.Select(o => o.TutorId).Distinct().ToList());
+            foreach (var o in preview.OffRoster.Where(o => !onRoster(o.SemesterId, o.TutorId)))
+            {
+                db.SemesterTutors.Add(new SemesterTutor { SemesterId = o.SemesterId, TutorId = o.TutorId });
+                putBack.Add($"{o.TutorName} ({o.SemesterName})");
+            }
+        }
+
         var plan = await BuildPlan(db, preview.Rows);
         var now = DateTime.UtcNow;
 
@@ -177,7 +229,8 @@ public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory
             ? "no appointments"
             : $"{preview.Rows.Min(r => r.StartsAt):ddd d MMM} to {preview.Rows.Max(r => r.StartsAt):ddd d MMM yyyy}";
         await audit.AddAsync(db, new AuditRecord(AuditActions.AppointmentsImport,
-            $"Imported appointments for {days}: {plan.Add.Count} added, {plan.Update.Count} updated",
+            $"Imported appointments for {days}: {plan.Add.Count} added, {plan.Update.Count} updated"
+            + (putBack.Count > 0 ? $"; put {putBack.Count} {(putBack.Count == 1 ? "tutor" : "tutors")} back on the roster" : ""),
             EntityType: "Import",
             Details: new
             {
@@ -186,10 +239,12 @@ public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory
                 Unchanged = plan.Unchanged,
                 NotInFile = plan.Missing.Count,
                 Rows = preview.Rows.Count,
+                PutBackOnRoster = putBack.Count > 0 ? putBack : null,
+                LeftOffRoster = !putBackOnRoster && preview.OffRoster.Count > 0 ? preview.OffRoster.Count : (int?)null,
             }));
 
         await db.SaveChangesAsync();
-        return (plan.Add.Count, plan.Update.Count);
+        return (plan.Add.Count, plan.Update.Count, putBack.Count);
     }
 
     private sealed class Plan

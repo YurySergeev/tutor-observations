@@ -74,12 +74,17 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
         // booked across a semester boundary. TrackingService scopes every query by semester, so a
         // claim with no SemesterId would be invisible to the grid and to the two-per-semester count.
         var semesterId = (await semesters.ForDateAsync(session.StartsAt))?.SemesterId;
+        if (semesterId is null)
+        {
+            return await RefuseAsync(AuditActions.ObservationClaim, Describe("Appointment", session.StartsAt),
+                SemesterService.NoSemesterYet, "TutoringSession", sessionId);
+        }
 
         var tutorRow = await BuildTutorRowAsync(db, session.TutorId, semesterId);
         if (tutorRow is null)
         {
             return await RefuseAsync(AuditActions.ObservationClaim, Describe("Appointment", session.StartsAt),
-                "That tutor is not on the roster.", "TutoringSession", sessionId);
+                NotOnRoster, "TutoringSession", sessionId);
         }
         var what = Describe(tutorRow.TutorName, session.StartsAt);
 
@@ -197,6 +202,7 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
             .ToListAsync();
 
         var allSemesters = await semesters.AllAsync();
+        var onRoster = await SemesterRoster.CheckerAsync(db, tutorIds);
 
         var tutorsWithLiveClaim = await db.Observations.AsNoTracking()
             .Where(o => tutorIds.Contains(o.TutorId)
@@ -223,10 +229,17 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
         {
             if (!tutors.TryGetValue(session.TutorId, out var tutor))
             {
-                continue;   // An appointment whose tutor left the roster.
+                continue;   // An appointment whose tutor was deleted.
             }
 
             var semesterId = SemesterService.ForDate(allSemesters, session.StartsAt)?.SemesterId;
+
+            // Not on that semester's roster: it can't be claimed (ClaimAsync refuses it), so it isn't
+            // offered. One already claimed stays, so it doesn't vanish from under its observer.
+            if (!onRoster(semesterId, tutor.TutorId) && !live.ContainsKey(session.Id))
+            {
+                continue;
+            }
             var mine = completed.Where(c => c.TutorId == tutor.TutorId && c.SemesterId == semesterId).ToList();
             var tutorRow = new TutorRow
             {
@@ -323,23 +336,40 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
             baseInitials = "OB";
         }
 
-        var initials = baseInitials;
-        for (var suffix = 2; await db.ProgramAssistants.AnyAsync(p => p.Initials == initials); suffix++)
+        // Two tabs opened at once on someone's first visit both get here. The unique indexes on
+        // ApplicationUserId and Initials let only one row in; the other tab then uses that row, or,
+        // when someone else took the initials at the same moment, tries the next ones.
+        for (var attempt = 1; ; attempt++)
         {
-            initials = $"{baseInitials}{suffix}";
+            var initials = baseInitials;
+            for (var suffix = 2; await db.ProgramAssistants.AnyAsync(p => p.Initials == initials); suffix++)
+            {
+                initials = $"{baseInitials}{suffix}";
+            }
+
+            var observer = new ProgramAssistant
+            {
+                FirstName = first,
+                LastName = last,
+                Initials = initials,
+                ApplicationUserId = applicationUserId,
+            };
+            db.ProgramAssistants.Add(observer);
+            try
+            {
+                await db.SaveChangesAsync();
+                return observer.ProgramAssistantId;
+            }
+            catch (DbUpdateException) when (attempt < 3)
+            {
+                db.ChangeTracker.Clear();
+                var raced = await db.ProgramAssistants.FirstOrDefaultAsync(p => p.ApplicationUserId == applicationUserId);
+                if (raced is not null)
+                {
+                    return raced.ProgramAssistantId;
+                }
+            }
         }
-
-        var observer = new ProgramAssistant
-        {
-            FirstName = first,
-            LastName = last,
-            Initials = initials,
-            ApplicationUserId = applicationUserId,
-        };
-        db.ProgramAssistants.Add(observer);
-        await db.SaveChangesAsync();
-
-        return observer.ProgramAssistantId;
 
         // An email address is a username, not a name: initials taken from it are meaningless.
         static string? Pick(string? candidate)
@@ -501,16 +531,20 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
 
     public const string AppointmentCancelledReason = "Appointment cancelled by the student or tutor.";
 
-    public Task<SchedulingResult> MarkNoShowAsync(int observationId, DateTime now) =>
-        CloseAsync(observationId, ObservationStatus.NoShow, now);
+    public const string NotOnRoster =
+        "That tutor is not on this semester's roster. A GA or the Dept Head can put them back from the tutor list on Statistics.";
 
-    public Task<SchedulingResult> CompleteAsync(int observationId, DateTime now) =>
-        CloseAsync(observationId, ObservationStatus.Completed, now);
+    public Task<SchedulingResult> MarkNoShowAsync(int observationId, int actorObserverId, bool actorIsAdmin, DateTime now) =>
+        CloseAsync(observationId, ObservationStatus.NoShow, actorObserverId, actorIsAdmin, now);
+
+    public Task<SchedulingResult> CompleteAsync(int observationId, int actorObserverId, bool actorIsAdmin, DateTime now) =>
+        CloseAsync(observationId, ObservationStatus.Completed, actorObserverId, actorIsAdmin, now);
 
     // Completed and no-show, which both need the appointment to have started. Like cancelling, they
-    // are terminal. Completing gives the observation its number (highest + 1, see
-    // ObservationNumbering); a no-show leaves it without one.
-    private async Task<SchedulingResult> CloseAsync(int observationId, ObservationStatus target, DateTime now)
+    // are terminal, and only the assigned observer or a GA / Dept Head may do them. Completing gives
+    // the observation its number (highest + 1, see ObservationNumbering); a no-show leaves it without one.
+    private async Task<SchedulingResult> CloseAsync(int observationId, ObservationStatus target,
+        int actorObserverId, bool actorIsAdmin, DateTime now)
     {
         await using var db = await factory.CreateDbContextAsync();
 
@@ -527,6 +561,10 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
                 "That observation is no longer scheduled.", nameof(Observation), observationId);
         }
         var what = Describe(observation);
+        if (!actorIsAdmin && observation.ProgramAssistantId != actorObserverId)
+        {
+            return await RefuseAsync(action, what, "You can only close your own observations.", nameof(Observation), observationId);
+        }
 
         // Workbook history has no appointment, so fall back to the date recorded on the observation.
         var startsAt = observation.TutoringSession?.StartsAt ?? observation.ScheduledDate;
@@ -574,10 +612,11 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
             observation.TutoringSession?.StartsAt ?? observation.ScheduledDate);
 
     // The rules work on the same TutorRow the tracking grid uses, so both count observations
-    // the same way: completed only, numbered 1 and 2, in one semester.
+    // the same way: completed only, numbered 1 and 2, in one semester. Null for a tutor who is not
+    // on that semester's roster: an observation of them would count nowhere.
     private static async Task<TutorRow?> BuildTutorRowAsync(ApplicationDbContext db, int tutorId, int? semesterId)
     {
-        var tutor = await db.Tutors.AsNoTracking().FirstOrDefaultAsync(t => t.TutorId == tutorId);
+        var tutor = await SemesterRoster.TutorsOn(db, semesterId).AsNoTracking().FirstOrDefaultAsync(t => t.TutorId == tutorId);
         if (tutor is null)
         {
             return null;

@@ -34,7 +34,7 @@ public class AuditTrailTests : IDisposable
         semesters = new SemesterService(factory, clock, audit);
         scheduling = new SchedulingService(factory, semesters, audit);
         availability = new AvailabilityService(factory, audit);
-        tracking = new TrackingService(factory, clock, semesters, audit);
+        tracking = new TrackingService(factory, clock, semesters, audit, new FixedCurrentUser(TestAudit.Ga));
 
         using var db = factory.CreateDbContext();
         db.Database.EnsureCreated();
@@ -168,7 +168,7 @@ public class AuditTrailTests : IDisposable
         await scheduling.ClaimAsync(10, 5, Now);
         var later = Now.AddDays(3).AddHours(2);
 
-        await scheduling.CompleteAsync(ClaimedObservationId(), later);
+        await scheduling.CompleteAsync(ClaimedObservationId(), 5, false, later);
 
         var entry = Only(AuditActions.ObservationComplete);
         Assert.Equal("Marked Tutor, Test, Fri 6 Nov 9:00 AM completed (Observation 1)", entry.Summary);
@@ -180,7 +180,7 @@ public class AuditTrailTests : IDisposable
     {
         await scheduling.ClaimAsync(10, 5, Now);
 
-        await scheduling.MarkNoShowAsync(ClaimedObservationId(), Now);
+        await scheduling.MarkNoShowAsync(ClaimedObservationId(), 5, false, Now);
 
         var entry = Only(AuditActions.ObservationNoShow);
         Assert.Equal(AuditOutcome.Refused, entry.Outcome);
@@ -350,12 +350,12 @@ public class AuditTrailTests : IDisposable
         await semesters.StartNewSemesterAsync("Summer 2027", new DateTime(2027, 5, 17), new DateTime(2027, 8, 6));
 
         var entries = Entries();
-        Assert.Equal("Created Spring 2027 (1/11/2027 to 5/7/2027)", entries[0].Summary);
+        Assert.Equal("Created Spring 2027 (1/11/2027 to 5/7/2027) with 1 tutor on its roster", entries[0].Summary);
         Assert.Equal(created.SemesterId.ToString(), entries[0].EntityId);
         Assert.Equal("Edited Spring 2027: Start", entries[1].Summary);
         Assert.Equal("1/18/2027", Details(entries[1]).GetProperty("Start").GetProperty("To").GetString());
         Assert.Equal(AuditActions.SemesterStartNew, entries[2].Action);
-        Assert.Equal("Started Summer 2027 (5/17/2027 to 8/6/2027); 1 new tutor is now returning", entries[2].Summary);
+        Assert.Equal("Started Summer 2027 (5/17/2027 to 8/6/2027) with 1 tutor on its roster; 1 new tutor is now returning", entries[2].Summary);
         Assert.NotNull(entries[2].EntityId);
     }
 

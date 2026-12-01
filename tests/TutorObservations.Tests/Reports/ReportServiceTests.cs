@@ -22,7 +22,7 @@ public class ReportServiceTests : IDisposable
         factory = new TestDbFactory(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
         var clock = new FakeTimeProvider(new DateTimeOffset(Today, TimeSpan.Zero));
         var semesters = new SemesterService(factory, clock, TestAudit.Log(factory, clock));
-        reports = new ReportService(factory, new TrackingService(factory, clock, semesters, TestAudit.Log(factory, clock)), semesters, TestAudit.Log(factory, clock, TestAudit.Ga));
+        reports = new ReportService(factory, new TrackingService(factory, clock, semesters, TestAudit.Log(factory, clock), new FixedCurrentUser(TestAudit.Ga)), semesters, TestAudit.Log(factory, clock, TestAudit.Ga));
 
         using var db = factory.CreateDbContext();
         db.Database.EnsureCreated();

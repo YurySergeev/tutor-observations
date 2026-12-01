@@ -28,6 +28,11 @@ public class ObservationForm
     [MaxLength(20)]
     public string Status { get; set; } = FormStatus.Draft;
 
+    // A new value on every save. A save from a page that loaded an older value is refused, so two
+    // people editing the same form can't silently overwrite each other (TrackingService.SaveFormAsync).
+    [ConcurrencyCheck]
+    public Guid Version { get; set; }
+
     // Post observation meeting
     public DateTime? PostMeetingDate { get; set; }
     public string DidWell { get; set; } = "";

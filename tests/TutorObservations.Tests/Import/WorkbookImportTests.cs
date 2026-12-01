@@ -229,6 +229,7 @@ public sealed class ObservationWorkbookImporterTests : IDisposable
         Assert.Equal(4, await db.Tutors.CountAsync());
         Assert.Equal(6, await db.Observations.CountAsync()); // 5 scheduling rows + 1 Tracking-only (Dee)
         Assert.Equal(1, await db.Semesters.CountAsync());
+        Assert.Equal(4, await db.SemesterTutors.CountAsync()); // everyone on the tracking tab is on the semester's roster
         var ann = await db.Tutors.Include(t => t.Observations).ThenInclude(o => o.ProgramAssistant).SingleAsync(t => t.User == "atester");
         Assert.All(ann.Observations, o => Assert.Equal("AA", o.ProgramAssistant!.Initials));
     }
@@ -257,6 +258,7 @@ public sealed class ObservationWorkbookImporterTests : IDisposable
         await using var db = factory.CreateDbContext();
         Assert.Equal(4, await db.Tutors.CountAsync());
         Assert.Equal(6, await db.Observations.CountAsync());
+        Assert.Equal(4, await db.SemesterTutors.CountAsync());
     }
 
     [Fact]

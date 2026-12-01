@@ -16,9 +16,12 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<ProgramAssistant> ProgramAssistants => Set<ProgramAssistant>();
     public DbSet<Observation> Observations => Set<Observation>();
     public DbSet<ObservationForm> ObservationForms => Set<ObservationForm>();
+    // Earlier versions of submitted forms that were changed afterwards.
+    public DbSet<ObservationFormRevision> ObservationFormRevisions => Set<ObservationFormRevision>();
     public DbSet<EvalScore> EvalScores => Set<EvalScore>();
     public DbSet<Location> Locations => Set<Location>();
     public DbSet<Semester> Semesters => Set<Semester>();
+    public DbSet<SemesterTutor> SemesterTutors => Set<SemesterTutor>();
 
     public DbSet<TaskAnswer> TaskAnswers => Set<TaskAnswer>();
 
@@ -44,8 +47,21 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             .HasOne(p => p.ApplicationUser).WithMany()
             .HasForeignKey(p => p.ApplicationUserId)
             .OnDelete(DeleteBehavior.SetNull);
+        // One observer row per login account: settles two tabs creating it at once (SchedulingService).
+        builder.Entity<ProgramAssistant>().HasIndex(p => p.ApplicationUserId)
+            .IsUnique()
+            .HasFilter("[ApplicationUserId] IS NOT NULL");
         builder.Entity<Location>().HasIndex(l => l.Name).IsUnique();
         builder.Entity<Semester>().HasIndex(s => s.Name).IsUnique();
+
+        // Deleting a tutor takes them off every roster with them.
+        builder.Entity<SemesterTutor>(r =>
+        {
+            r.HasKey(x => new { x.SemesterId, x.TutorId });
+            r.HasIndex(x => x.TutorId);
+            r.HasOne(x => x.Semester).WithMany().HasForeignKey(x => x.SemesterId).OnDelete(DeleteBehavior.Cascade);
+            r.HasOne(x => x.Tutor).WithMany().HasForeignKey(x => x.TutorId).OnDelete(DeleteBehavior.Cascade);
+        });
 
         builder.Entity<Observation>(o =>
         {
@@ -92,6 +108,11 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         builder.Entity<ObservationForm>()
             .HasOne(f => f.Observation).WithOne(o => o.Form)
             .HasForeignKey<ObservationForm>(f => f.ObservationId)
+            .OnDelete(DeleteBehavior.Cascade);
+        // A form's earlier versions go with it.
+        builder.Entity<ObservationFormRevision>()
+            .HasOne(r => r.ObservationForm).WithMany()
+            .HasForeignKey(r => r.ObservationFormId)
             .OnDelete(DeleteBehavior.Cascade);
         builder.Entity<EvalScore>()
             .HasIndex(s => new { s.ObservationFormId, s.Category }).IsUnique();

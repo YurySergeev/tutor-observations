@@ -21,7 +21,7 @@ public class StatisticsServiceTests : IDisposable
         factory = new TestDbFactory(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
         var clock = new FakeTimeProvider(new DateTimeOffset(Now, TimeSpan.Zero));
         var semesters = new SemesterService(factory, clock, TestAudit.Log(factory, clock));
-        statistics = new StatisticsService(factory, new TrackingService(factory, clock, semesters, TestAudit.Log(factory, clock)), semesters, clock);
+        statistics = new StatisticsService(factory, new TrackingService(factory, clock, semesters, TestAudit.Log(factory, clock), new FixedCurrentUser(TestAudit.Ga)), semesters, clock);
 
         using var db = factory.CreateDbContext();
         db.Database.EnsureCreated();

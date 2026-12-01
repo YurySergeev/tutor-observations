@@ -37,6 +37,7 @@ else
                 <th scope="col">Name</th>
                 <th scope="col">Starts</th>
                 <th scope="col">Ends</th>
+                <th scope="col" class="text-end" title="Tutors on the semester's roster, PAs not counted">Tutors</th>
                 <th scope="col" class="text-end">Observations</th>
                 <th scope="col"></th>
             </tr>
@@ -54,6 +55,7 @@ else
                     </td>
                     <td>@row.StartDate.ToString(DateFormat)</td>
                     <td>@row.EndDate.ToString(DateFormat)</td>
+                    <td class="text-end">@row.TutorCount</td>
                     <td class="text-end">@row.ObservationCount</td>
                     <td class="text-end">
                         <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => Edit(row)">Edit</button>
@@ -70,7 +72,8 @@ else
         <p class="small text-secondary">
             @if (editingId is null)
             {
-                <text>Adds the semester without changing anyone's status. Use this to set up a term ahead of time or to record a past one.</text>
+                <text>Adds the semester without changing anyone's status. Use this to set up a term ahead of time or to record a past one.
+                    It starts with the roster of the semester before it.</text>
             }
             else
             {
@@ -110,6 +113,10 @@ else
             Adds the semester and makes every New tutor a Returning tutor, in one step. Program Assistants and
             returning tutors are not changed. Nothing is deleted: earlier observations stay with their own
             semester, so everyone starts the new one with no observations.
+        </p>
+        <p class="small text-secondary">
+            The new semester starts with the current roster. Then import the new term's roster on
+            <a href="import-roster">Import Roster</a>: new tutors are added, and you can take off the tutors who have left.
         </p>
 
         @if (!confirming)
@@ -215,7 +222,9 @@ else
                 return;
             }
 
-            statusMessage = editingId is null ? $"Added {formName.Trim()}." : $"Saved {formName.Trim()}.";
+            statusMessage = editingId is null
+                ? $"Added {formName.Trim()} with {result.TutorsOnRoster} {(result.TutorsOnRoster == 1 ? "tutor" : "tutors")} on its roster."
+                : $"Saved {formName.Trim()}.";
             ClearForm();
             await LoadAsync();
         }
@@ -260,7 +269,8 @@ else
             }
 
             var changed = result.TutorsMadeReturning;
-            statusMessage = $"Started {nextName.Trim()}. {changed} {(changed == 1 ? "tutor is" : "tutors are")} now Returning.";
+            statusMessage = $"Started {nextName.Trim()} with {result.TutorsOnRoster} {(result.TutorsOnRoster == 1 ? "tutor" : "tutors")} on its roster. "
+                + $"{changed} {(changed == 1 ? "tutor is" : "tutors are")} now Returning. Next, import the new roster on Import Roster.";
             nextName = "";
             nextStart = null;
             nextEnd = null;

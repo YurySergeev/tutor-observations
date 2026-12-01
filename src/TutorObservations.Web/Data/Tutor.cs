@@ -25,6 +25,11 @@ public class Tutor
     // Staff Notes column.
     public string? Notes { get; set; }
 
+    // A new value whenever the tutor's roster fields change. An edit from a grid row that loaded an
+    // older value is refused, so two people editing one tutor can't silently overwrite each other.
+    [ConcurrencyCheck]
+    public Guid Version { get; set; }
+
     public List<Observation> Observations { get; set; } = [];
 
     // "Last, First" for display and for matching workbook rows. Not stored.

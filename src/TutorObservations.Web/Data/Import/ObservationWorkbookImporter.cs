@@ -60,6 +60,7 @@ public sealed class ObservationWorkbookImporter(IDbContextFactory<ApplicationDbC
 
                 await db.ObservationForms.ExecuteDeleteAsync(ct);
                 await db.Observations.ExecuteDeleteAsync(ct);
+                await db.SemesterTutors.ExecuteDeleteAsync(ct);
                 await db.Tutors.ExecuteDeleteAsync(ct);
                 await db.ProgramAssistants.ExecuteDeleteAsync(ct);
                 await db.Locations.ExecuteDeleteAsync(ct);
@@ -70,6 +71,8 @@ public sealed class ObservationWorkbookImporter(IDbContextFactory<ApplicationDbC
             db.Locations.AddRange(plan.Locations);
             db.ProgramAssistants.AddRange(plan.ProgramAssistants);
             db.Tutors.AddRange(plan.Tutors); // observations are attached to their tutors
+            // The workbook is one semester's tracking tab: everyone on it is on that semester's roster.
+            db.SemesterTutors.AddRange(plan.Tutors.Select(t => new SemesterTutor { Semester = plan.Semester, Tutor = t }));
 
             // A dry run rolls back, and this entry with it: nothing changed, so nothing is recorded.
             var observations = plan.Observations.Count();

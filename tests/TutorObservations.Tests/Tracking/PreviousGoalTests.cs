@@ -23,7 +23,7 @@ public sealed class PreviousGoalTests : IDisposable
         var clock = new FakeTimeProvider(new DateTimeOffset(Now, TimeSpan.Zero));
         clock.SetLocalTimeZone(TimeZoneInfo.Utc);
         var semesters = new SemesterService(factory, clock, TestAudit.Log(factory, clock));
-        tracking = new TrackingService(factory, clock, semesters, TestAudit.Log(factory, clock));
+        tracking = new TrackingService(factory, clock, semesters, TestAudit.Log(factory, clock), new FixedCurrentUser(TestAudit.Ga));
 
         using var db = factory.CreateDbContext();
         db.Database.EnsureCreated();
