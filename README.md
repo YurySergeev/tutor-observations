@@ -40,6 +40,7 @@ src/TutorObservations.Web/
   Data/Reports/          CSV downloads
 tests/TutorObservations.Tests/     xUnit; SQLite in memory, no SQL Server needed
 tools/TutorObservations.DemoData/  generates a fake workbook and Navigate CSV, or writes a whole fake site into a database
+setup.ps1, setup.sh                one-command local setup with demo data (see "Run it locally")
 ```
 
 The things worth knowing before changing anything:
@@ -69,8 +70,56 @@ The things worth knowing before changing anything:
 ## Run it locally (Windows, macOS, Linux)
 
 You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and
-[Docker Desktop](https://www.docker.com/products/docker-desktop/). On an Apple Silicon Mac, turn on
-**Use Rosetta for x86_64/amd64 emulation** in Docker Desktop (SQL Server only ships an Intel image).
+[Docker Desktop](https://www.docker.com/products/docker-desktop/) (running). On an Apple Silicon Mac, turn
+on **Use Rosetta for x86_64/amd64 emulation** in Docker Desktop (SQL Server only ships an Intel image).
+
+### Quick start: everything, with demo data
+
+One command starts the database, saves your local settings and loads a full set of fake data. Then run
+the app.
+
+```powershell
+# Windows
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+dotnet run --project src/TutorObservations.Web
+```
+
+```bash
+# macOS / Linux
+bash setup.sh
+dotnet run --project src/TutorObservations.Web
+```
+
+Open http://localhost:5128 and sign in. Every account uses the password the script prints
+(`LocalDemo#2026` unless you had already set one):
+
+| Sign in as | Role |
+|---|---|
+| `ga@example.com` | Graduate Assistant: everything, including Users, imports, reports, Activity |
+| `depthead@example.com` | Department Head: everything a GA can do, plus GA accounts |
+| `pa@example.com` | Program Assistant |
+| `bgray@demo.example.com`, ... | 24 more PAs with their own claims, forms and availability (all listed on **Users**) |
+
+What the demo has (all made up):
+
+- **Two semesters.** The current one with about 14 weeks of history up to today, and the one before it,
+  finished. 30 tutors left between them, 40 new ones joined; they show under "Not on this semester's
+  roster" in the tutor grid.
+- **About 340 observations.** Completed ones each have a filled-in form (rubric, tasks, feedback, goal),
+  plus no-shows, cancellations, a few drafts, and 8 forms corrected after they were submitted
+  (**Earlier versions** on the form page).
+- **Navigate appointments** for the coming two weeks: open, claimed, released (**up for grabs**) and
+  cancelled, so Find a Session, My Schedule and the Calendar all have something in them.
+- **The Activity log** for the current semester, with its original times.
+
+The semester follows the day you run the script, so the demo looks current any day of the year. Run it
+again with `-Reset` (Windows) or `--reset` (macOS/Linux) for fresh data; without it the script never
+deletes anything and stops if the database already has data. Email is off locally: links that would be
+emailed are written to the app's console.
+
+### Step by step
+
+The same as the script, by hand:
 
 1. Start the database (SQL Server 2022, reachable on `localhost:1433` only):
    ```bash
@@ -99,6 +148,10 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and
 
    The password is put back, and the accounts unlocked, at every start, so whatever you change or lock
    while testing, everyone signs in the same way. To change it, set the secret again and restart.
+4. Optional, demo data (the database can be empty or brand new; add `--replace` to swap existing data):
+   ```bash
+   dotnet run --project tools/TutorObservations.DemoData -- site --local
+   ```
 
 Everyday commands:
 
@@ -141,9 +194,14 @@ dotnet run --project tools/TutorObservations.DemoData -- --out demo-data/demo-wo
 - Navigate appointments that are open, claimed, released (up for grabs) or cancelled.
 - The current semester's Activity entries, with their original times.
 
-Start the app against the database once first (it applies the migrations and creates the roles). The
-target is `ConnectionStrings__DefaultConnection`, and the PA accounts' shared password comes from
-`DEMO_PA_PASSWORD`, which must meet the app's password rules.
+**Locally,** `site --local` (what `setup.ps1` / `setup.sh` run) takes the connection string and the
+password from the web project's user-secrets, creates the database, migrations and roles if needed, and
+refuses any server that isn't on this machine. The semester follows today unless you pass `--start`
+and `--end`, and `--today` moves "today".
+
+**Anywhere else** (the hosted demo), start the app against the database once first (it applies the
+migrations and creates the roles). The target is `ConnectionStrings__DefaultConnection`, and the PA
+accounts' shared password comes from `DEMO_PA_PASSWORD`, which must meet the app's password rules.
 
 ```powershell
 $env:ConnectionStrings__DefaultConnection = "<connection string>"

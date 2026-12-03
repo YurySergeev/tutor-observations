@@ -21,6 +21,27 @@ public sealed record DemoSiteOptions(int Seed, DateTime Today, DateTime Semester
         ? new($"Spring {SemesterStart.Year}", new DateTime(SemesterStart.Year, 1, 20), new DateTime(SemesterStart.Year, 5, 9))
         : new($"Fall {SemesterStart.Year - 1}", new DateTime(SemesterStart.Year - 1, 8, 24), new DateTime(SemesterStart.Year - 1, 12, 12));
 
+    // The semester for a demo made on `today`: spring (1/20 to 5/9) or fall (8/24 to 12/12) when today is
+    // at least six weeks into it, so there is a history to show. Otherwise (early in a term, or between
+    // terms) a made-up one that began 14 weeks ago and ends in two, so any day gives a full, live demo.
+    public static DemoSiteOptions ForToday(int seed, DateTime today)
+    {
+        today = today.Date;
+        (DateTime Start, DateTime End)[] terms =
+        [
+            (new DateTime(today.Year, 1, 20), new DateTime(today.Year, 5, 9)),
+            (new DateTime(today.Year, 8, 24), new DateTime(today.Year, 12, 12)),
+        ];
+        foreach (var (start, end) in terms)
+        {
+            if (today >= start.AddDays(42) && today <= end)
+            {
+                return new DemoSiteOptions(seed, today, start, end);
+            }
+        }
+        return new DemoSiteOptions(seed, today, today.AddDays(-98), today.AddDays(14));
+    }
+
     private static string NameOf(DateTime start) => start.Month switch
     {
         >= 8 => $"Fall {start.Year}",

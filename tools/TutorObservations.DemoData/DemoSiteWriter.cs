@@ -25,9 +25,13 @@ public static class DemoSiteServices
         services.AddDbContext<ApplicationDbContext>(database);
         services.AddIdentityCore<ApplicationUser>(options =>
             {
+                // As in Program.cs. The schema version changes the model (passkeys), so it must match for migrations.
                 options.SignIn.RequireConfirmedAccount = true;
+                options.Stores.SchemaVersion = IdentitySchemaVersions.Version3;
                 options.User.RequireUniqueEmail = true;
                 options.Password.RequiredLength = PasswordRules.MinimumLength;
+                options.Lockout.MaxFailedAccessAttempts = 5;
+                options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
             })
             .AddRoles<IdentityRole>()
             .AddEntityFrameworkStores<ApplicationDbContext>();

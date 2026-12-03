@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using TutorObservations.Web.Data;
 
@@ -23,6 +24,10 @@ internal static class DemoSiteCommand
         Start the app against the database once first, so it has the latest migrations and the roles.
 
         Options:
+          --local                Your local database instead: the web project's user-secrets give the connection
+                                 string (ConnectionStrings:DefaultConnection) and the password (DevAccounts:Password,
+                                 unless {PasswordVariable} is set). Creates the database, migrations and roles if needed.
+                                 Refuses a server that isn't on this machine.
           --replace              Delete the tutors, PAs, observations, forms, appointments, locations, semesters
                                  and demo PA accounts already there first. Other accounts stay.
           --dry-run              Do everything, then roll it back. Nothing is saved.
@@ -30,31 +35,32 @@ internal static class DemoSiteCommand
                                  Also write the coming appointments as a Navigate export, to try Import Appointments.
           --seed <n>             Random seed (default 2026). Same seed and today, same data.
           --today <yyyy-MM-dd>   What counts as today (default: the real date). Must be inside the semester.
-          --start <yyyy-MM-dd>   Current semester start (default 2026-08-24).
-          --end <yyyy-MM-dd>     Current semester end (default 2026-12-12).
+          --start <yyyy-MM-dd>   Current semester start. With --end; by default the semester follows today
+          --end <yyyy-MM-dd>     (see DemoSiteOptions.ForToday), so the demo works on any day of the year.
         """;
 
     public static async Task<int> RunAsync(string[] args)
     {
         var seed = 2026;
         var today = TimeProvider.System.GetLocalNow().Date;
-        var start = DemoOptions.DefaultStart;
-        var end = DemoOptions.DefaultEnd;
-        bool replace = false, dryRun = false;
+        DateTime? start = null, end = null;
+        bool replace = false, dryRun = false, local = false;
         string? csvPath = null;
 
         for (var i = 0; i < args.Length; i++)
         {
             string? Next() => i + 1 < args.Length ? args[++i] : null;
+            DateTime date;
             var ok = args[i] switch
             {
+                "--local" => local = true,
                 "--replace" => replace = true,
                 "--dry-run" => dryRun = true,
                 "--appointments-out" => (csvPath = Next()) is not null,
                 "--seed" => int.TryParse(Next(), out seed),
                 "--today" => TryDate(Next(), out today),
-                "--start" => TryDate(Next(), out start),
-                "--end" => TryDate(Next(), out end),
+                "--start" => TryDate(Next(), out date) && (start = date) is not null,
+                "--end" => TryDate(Next(), out date) && (end = date) is not null,
                 _ => false,
             };
             if (!ok)
@@ -62,22 +68,42 @@ internal static class DemoSiteCommand
                 return Fail($"Unknown option, or a missing or unreadable value: {args[i]}");
             }
         }
-
-        var connection = Environment.GetEnvironmentVariable(ConnectionVariable);
-        if (string.IsNullOrWhiteSpace(connection))
+        if (start is null != end is null)
         {
-            return Fail($"Set {ConnectionVariable} to the database to fill first.");
+            return Fail("Give --start and --end together, or neither.");
         }
-        var password = Environment.GetEnvironmentVariable(PasswordVariable);
-        if (string.IsNullOrWhiteSpace(password))
+
+        string? connection, password = Environment.GetEnvironmentVariable(PasswordVariable);
+        if (local)
         {
-            return Fail($"Set {PasswordVariable} to the password the demo PA accounts should share.");
+            // Only the user-secrets: a connection string left in the environment could be the live site's.
+            var secrets = new ConfigurationBuilder().AddUserSecrets(typeof(ApplicationDbContext).Assembly, optional: true).Build();
+            connection = secrets["ConnectionStrings:DefaultConnection"];
+            if (string.IsNullOrWhiteSpace(password)) password = secrets["DevAccounts:Password"];
+            if (string.IsNullOrWhiteSpace(connection) || string.IsNullOrWhiteSpace(password))
+            {
+                return Fail("Set ConnectionStrings:DefaultConnection and DevAccounts:Password in the web project's user-secrets first (see the README).");
+            }
+        }
+        else
+        {
+            connection = Environment.GetEnvironmentVariable(ConnectionVariable);
+            if (string.IsNullOrWhiteSpace(connection))
+            {
+                return Fail($"Set {ConnectionVariable} to the database to fill first, or use --local.");
+            }
+            if (string.IsNullOrWhiteSpace(password))
+            {
+                return Fail($"Set {PasswordVariable} to the password the demo PA accounts should share.");
+            }
         }
 
         DemoSite site;
         try
         {
-            site = DemoSite.Create(new DemoSiteOptions(seed, today, start, end));
+            site = DemoSite.Create(start is { } s && end is { } e
+                ? new DemoSiteOptions(seed, today, s, e)
+                : DemoSiteOptions.ForToday(seed, today));
         }
         catch (ArgumentException ex)
         {
@@ -88,15 +114,33 @@ internal static class DemoSiteCommand
         {
             var target = new SqlConnectionStringBuilder(connection);
             Console.WriteLine($"Database: {target.InitialCatalog} on {target.DataSource}");
+            if (local && !IsThisMachine(target.DataSource))
+            {
+                Console.Error.WriteLine($"--local only fills a database on this machine, not {target.DataSource}.");
+                return 1;
+            }
         }
         catch (Exception ex) when (ex is ArgumentException or FormatException or KeyNotFoundException)
         {
-            return Fail($"{ConnectionVariable} is not a SQL Server connection string.");
+            return Fail("The connection string is not a SQL Server connection string.");
         }
 
         await using var provider = DemoSiteServices.Create(options => options.UseSqlServer(connection));
         await using var scope = provider.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+
+        if (local)
+        {
+            // What the app's first start does: the database, its migrations and the roles. The three dev
+            // accounts are still made by the app when it starts.
+            Console.WriteLine("Applying migrations...");
+            await db.Database.MigrateAsync();
+            var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
+            foreach (var role in Roles.All)
+            {
+                if (!await roles.RoleExistsAsync(role)) await roles.CreateAsync(new IdentityRole(role));
+            }
+        }
 
         if (!await WaitForDatabaseAsync(db))
         {
@@ -188,6 +232,14 @@ internal static class DemoSiteCommand
             }
         }
         return TimeZoneInfo.Local;
+    }
+
+    private static bool IsThisMachine(string dataSource)
+    {
+        var server = dataSource.Replace("tcp:", "", StringComparison.OrdinalIgnoreCase).Split(',', '\\')[0].Trim();
+        return server is "." or "127.0.0.1" or "::1" or "[::1]"
+            || server.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || server.StartsWith("(localdb)", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool TryDate(string? text, out DateTime date) =>

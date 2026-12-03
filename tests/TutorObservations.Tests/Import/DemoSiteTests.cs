@@ -77,6 +77,27 @@ public sealed class DemoSiteTests(ITestOutputHelper output) : IAsyncLifetime
         Assert.NotEqual(Print(site), Print(DemoSite.Create(Options with { Seed = 7 })));
     }
 
+    // Whatever day a reviewer sets it up, there is a current semester with history before today.
+    [Theory]
+    [InlineData("2026-12-01", "Fall 2026")]
+    [InlineData("2026-12-20", "Fall 2026")]
+    [InlineData("2027-01-05", "Fall 2026")]
+    [InlineData("2027-03-15", "Spring 2027")]
+    [InlineData("2027-06-30", "Spring 2027")]
+    [InlineData("2027-08-30", "Spring 2027")]
+    public void Any_day_gives_a_current_semester_with_history(string day, string name)
+    {
+        var today = DateTime.Parse(day, System.Globalization.CultureInfo.InvariantCulture);
+        var options = DemoSiteOptions.ForToday(2026, today);
+        var demo = DemoSite.Create(options);
+
+        Assert.Equal(name, options.Current.Name);
+        Assert.InRange(today, options.Current.Start.AddDays(42), options.Current.End);
+        Assert.True(options.Previous.End < options.Current.Start);
+        Assert.True(demo.Observations.Count(o => o.Semester == options.Current && o.Status == ObservationStatus.Completed) > 60);
+        Assert.Contains(demo.Observations, o => o.Session is not null && o.StartsAt.Date > today);
+    }
+
     [Fact]
     public void Observations_follow_the_apps_rules()
     {
