@@ -35,7 +35,7 @@ public class ObserverAvailability
 }
 
 // Claiming a session creates an Observation with Status = Scheduled and TutoringSessionId set.
-// There is no separate claim table: see docs/plans/observation-scheduling-plan.md.
+// There is no separate claim table (see "How it is put together" in the README).
 public static class SessionStatus
 {
     public const string Scheduled = "Scheduled";

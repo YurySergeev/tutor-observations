@@ -8,7 +8,7 @@ namespace TutorObservations.Web.Data.Reports;
 //
 // Deliberately carries no written feedback from the observation form: DidWell, CouldImprove, Goal,
 // ActionStep and Summary are a tutor's performance criticism, and a spreadsheet of that on someone's
-// laptop is outside every control the app has. See docs/plans/csv-export-plan.md.
+// laptop is outside every control the app has.
 // Each report built here is a download (see ReportEndpoints), so it is recorded in the audit log:
 // student data leaving the app, who took it and when.
 public class ReportService(IDbContextFactory<ApplicationDbContext> factory, TrackingService tracking, SemesterService semesters, AuditLog audit)
