@@ -31,9 +31,8 @@ public sealed record MyObservationRow(
     bool IsOverdue,
     bool AppointmentCancelled);
 
-// One appointment as the scheduling board shows it, already judged for the signed-in observer.
-// TutorStatus, CompletedCount and Priority describe the tutor in the appointment's own semester.
-// UpForGrabs: an observer released it and nobody has picked it up (SchedulingRules.IsUpForGrabs).
+// One appointment on the scheduling board, judged for the signed-in observer. Tutor fields are for
+// the appointment's own semester. UpForGrabs: see SchedulingRules.IsUpForGrabs.
 public sealed record SessionRow(
     int SessionId,
     int TutorId,
@@ -54,9 +53,8 @@ public sealed record SessionRow(
     bool UpForGrabs,
     string? ReleasedByInitials);
 
-// The only thing that writes scheduling state. Every decision comes from SchedulingRules;
-// this adds the database reads the rules need and settles races with the filtered unique indexes.
-// Every claim, cancel, reassign and close is written to the audit log, refusals included.
+// The only writer of scheduling state. Rules come from SchedulingRules; this adds the reads, settles
+// races with the unique indexes, and audits every claim, cancel, reassign and close (refusals too).
 public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, SemesterService semesters, AuditLog audit)
 {
     public async Task<SchedulingResult> ClaimAsync(int sessionId, int programAssistantId, DateTime now)
@@ -70,9 +68,8 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
                 "That appointment no longer exists.", "TutoringSession", sessionId);
         }
 
-        // Resolved from the session's own date rather than today, which matters for an appointment
-        // booked across a semester boundary. TrackingService scopes every query by semester, so a
-        // claim with no SemesterId would be invisible to the grid and to the two-per-semester count.
+        // From the session's date, not today, for appointments across a semester boundary. Without
+        // a SemesterId the claim wouldn't show on the grid or count toward the two.
         var semesterId = (await semesters.ForDateAsync(session.StartsAt))?.SemesterId;
         if (semesterId is null)
         {
@@ -296,13 +293,9 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
         return rows;
     }
 
-    // Observers are identified by ProgramAssistantId everywhere, but GAs and Dept Heads may have
-    // no roster row. The first time such a person uses the scheduler, give them one. Initials are
-    // uniquely indexed, so a clash falls back to appending a number.
-    //
-    // Returns null when no account has this id: it was deleted while its sign-in cookie was still
-    // valid, or the cookie came from another local database. Pages send the person to Login then,
-    // instead of failing on the ProgramAssistants -> AspNetUsers foreign key.
+    // GAs and Dept Heads may have no roster row, so they get one on first use (initials get a number
+    // if taken). Null when the account is gone (stale cookie or another local database); pages then
+    // send them to Login instead of hitting the foreign key.
     public async Task<int?> GetOrCreateObserverIdAsync(string applicationUserId, string displayName)
     {
         await using var db = await factory.CreateDbContextAsync();
@@ -336,9 +329,8 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
             baseInitials = "OB";
         }
 
-        // Two tabs opened at once on someone's first visit both get here. The unique indexes on
-        // ApplicationUserId and Initials let only one row in; the other tab then uses that row, or,
-        // when someone else took the initials at the same moment, tries the next ones.
+        // Two tabs on a first visit can both get here. The unique indexes let one row in; the other tab
+        // uses it, or tries the next initials if someone else just took them.
         for (var attempt = 1; ; attempt++)
         {
             var initials = baseInitials;
@@ -468,14 +460,10 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
             .ToList();
     }
 
-    // Keyed on the observation rather than the appointment, because observations loaded from the old
-    // workbook have no appointment behind them and must still be closeable.
-    //
-    // Only the assigned observer may cancel, or a GA / Dept Head for anyone (actorIsAdmin). The check
-    // is here, where the work is done, so a page cannot skip it by showing a button.
-    //   Released:             needs a reason; the appointment is untouched and goes up for grabs.
-    //   AppointmentCancelled: the appointment is cancelled too, so nobody can claim it. A later
-    //                         Navigate import that still lists it sets it back to Scheduled.
+    // Keyed on the observation, since workbook observations have no appointment and still need closing.
+    // Only the assigned observer, or a GA / Dept Head, may cancel (checked here, not just on the page).
+    //   Released:             needs a reason; the appointment goes up for grabs.
+    //   AppointmentCancelled: the appointment is cancelled too (a later import that lists it restores it).
     public async Task<SchedulingResult> CancelAsync(
         int observationId, CancelKind kind, string? reason, int actorObserverId, bool actorIsAdmin, DateTime now)
     {
@@ -540,9 +528,8 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
     public Task<SchedulingResult> CompleteAsync(int observationId, int actorObserverId, bool actorIsAdmin, DateTime now) =>
         CloseAsync(observationId, ObservationStatus.Completed, actorObserverId, actorIsAdmin, now);
 
-    // Completed and no-show, which both need the appointment to have started. Like cancelling, they
-    // are terminal, and only the assigned observer or a GA / Dept Head may do them. Completing gives
-    // the observation its number (highest + 1, see ObservationNumbering); a no-show leaves it without one.
+    // Completed and no-show: the appointment must have started, both are final, and only the assigned
+    // observer or a GA / Dept Head may do them. Completing numbers the observation; a no-show doesn't.
     private async Task<SchedulingResult> CloseAsync(int observationId, ObservationStatus target,
         int actorObserverId, bool actorIsAdmin, DateTime now)
     {
@@ -611,9 +598,8 @@ public class SchedulingService(IDbContextFactory<ApplicationDbContext> factory, 
         Describe(observation.Tutor?.TutorName ?? $"Tutor {observation.TutorId}",
             observation.TutoringSession?.StartsAt ?? observation.ScheduledDate);
 
-    // The rules work on the same TutorRow the tracking grid uses, so both count observations
-    // the same way: completed only, numbered 1 and 2, in one semester. Null for a tutor who is not
-    // on that semester's roster: an observation of them would count nowhere.
+    // Same TutorRow as the tracking grid, so both count observations the same way. Null if the tutor
+    // isn't on that semester's roster.
     private static async Task<TutorRow?> BuildTutorRowAsync(ApplicationDbContext db, int tutorId, int? semesterId)
     {
         var tutor = await SemesterRoster.TutorsOn(db, semesterId).AsNoTracking().FirstOrDefaultAsync(t => t.TutorId == tutorId);

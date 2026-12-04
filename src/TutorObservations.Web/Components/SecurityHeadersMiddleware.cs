@@ -2,16 +2,10 @@ using System.Text.RegularExpressions;
 
 namespace TutorObservations.Web.Components;
 
-// Browser security headers on every response.
-//
-// - The site can't be shown inside another site's frame (clickjacking): X-Frame-Options and the
-//   CSP's frame-ancestors.
-// - Files are used as the type the server says (nosniff), and other sites are only told our origin
-//   when someone follows a link (Referrer-Policy).
-// - The Content-Security-Policy limits where scripts, styles, connections and form posts may go.
-//   Scripts and styles may be inline: Blazor writes an inline import map, Radzen sets inline
-//   styles, and a few pages use onclick="..." handlers. So the policy is a backstop that keeps
-//   everything on this site, not a ban on inline script.
+// Security headers on every response: no framing (X-Frame-Options, frame-ancestors), nosniff,
+// Referrer-Policy, and a CSP that keeps scripts, styles, connections and form posts on this site.
+// Inline script and style are allowed (Blazor's import map, Radzen styles, a few onclick handlers),
+// so the CSP is a backstop, not an inline ban.
 public sealed partial class SecurityHeadersMiddleware(RequestDelegate next, bool isDevelopment)
 {
     public Task InvokeAsync(HttpContext context)
@@ -24,9 +18,8 @@ public sealed partial class SecurityHeadersMiddleware(RequestDelegate next, bool
         return next(context);
     }
 
-    // connect-src names this host for Blazor's websocket as well as 'self', which older browsers do
-    // not apply to ws:// and wss://. In Development, dotnet watch's browser refresh also connects to
-    // a websocket on another localhost port.
+    // This host is listed for Blazor's websocket since older browsers don't apply 'self' to ws/wss.
+    // In Development, dotnet watch's browser refresh uses a websocket on another localhost port.
     public static string ContentSecurityPolicy(string? host, bool isDevelopment)
     {
         var connect = "'self'";

@@ -39,10 +39,9 @@ public static class DemoSiteServices
     }
 }
 
-// Writes a DemoSite into the database in one transaction. With replace, the tutors, PAs, observations,
-// forms, appointments, locations and semesters already there go first, with the demo PA accounts and
-// the Activity entries an earlier run added; other accounts and the rest of the Activity log stay.
-// `db` must be the context `users` works on, so the accounts are part of the same transaction.
+// Writes a DemoSite in one transaction. replace first clears tutors, PAs, observations, forms,
+// appointments, locations, semesters, demo PA accounts and demo Activity; everything else stays.
+// `db` must be the context `users` uses, so accounts are in the same transaction.
 public sealed class DemoSiteWriter(ApplicationDbContext db, UserManager<ApplicationUser> users, TimeZoneInfo timeZone)
 {
     // In the Details of every Activity entry this writes, so a later --replace can find them.

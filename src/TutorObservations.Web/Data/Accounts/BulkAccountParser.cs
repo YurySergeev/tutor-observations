@@ -10,10 +10,8 @@ public sealed record BulkRow(int Line, string DisplayName, string Email, string 
 
 public sealed record BulkParse(IReadOnlyList<BulkRow> Rows, string? Error);
 
-// Reads the "Add several users" box: one person per line, Name, Email, Role. Comma-separated,
-// semicolon-separated, or tab-separated when it was copied from Excel. A first line that names the
-// columns is skipped. Checks only what the text itself can show; UserAccountService adds
-// "already has an account".
+// Parses the "Add several users" box: Name, Email, Role per line, split by comma, semicolon or tab
+// (Excel paste). A header line is skipped. "Already has an account" is checked in UserAccountService.
 public static class BulkAccountParser
 {
     public const int MaxRows = 200;

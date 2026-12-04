@@ -3,9 +3,8 @@
 @inject TimeProvider Clock
 @inject ILogger<TutorLookup> Log
 
-@* The tutor grid, shown on the Statistics page once someone asks for it. The page decides which
-   tutors (filter, progress, search text); adding, editing, taking off the roster and deleting a
-   tutor happen here, for GAs and the Dept Head only (CanEdit; TrackingService checks again). *@
+@* Tutor grid on the Statistics page. The page picks which tutors to show; adding, editing, removing
+   and deleting happen here, GA and Dept Head only (CanEdit, checked again in TrackingService). *@
 
 <style>
     /* Let long text wrap instead of ending in "..." */
@@ -285,9 +284,8 @@
         await OnChanged.InvokeAsync();
     }
 
-    // Soft tint on the whole row plus a colored bar on the first column.
-    // Purple = PA, green = 2 observations, yellow = 1 observation.
-    // No observation = no row color (red tag only).
+    // Row tint plus a bar on the first column: purple = PA, green = 2 obs, yellow = 1.
+    // No observations = no tint (red tag only).
     private void CellRender(DataGridCellRenderEventArgs<TutorRow> args)
     {
         if (args.Data is null) return;

@@ -7,12 +7,8 @@ namespace TutorObservations.DemoData;
 public sealed record DemoAppointment(int Id, int StudentNumber, DemoTutor Tutor, DateTime StartsAt, DateTime EndsAt,
     string Course, string Location);
 
-// Writes a fake Navigate appointments export for the same roster as the demo workbook, with the
-// real export's header row. The mix is chosen so the claim rules have something to show:
-//   * most appointments are for tutors who still need an observation and can be observed then (claimable);
-//   * tutors whose last observation was under 14 days ago get some inside that gap (refused);
-//   * a few are for tutors who already have both observations (refused);
-//   * none are for PAs, who are not tutors in Navigate.
+// Fake Navigate export for the demo roster, with the real header. Mixed so the claim rules show:
+// mostly claimable, some inside the 14-day gap, a few for tutors already done, none for PAs.
 public static class DemoAppointmentsGenerator
 {
     public const string Header = "Appointment ID,Student Name,Student Email,Tutor Username,Start Time,End Time,Course,Location";

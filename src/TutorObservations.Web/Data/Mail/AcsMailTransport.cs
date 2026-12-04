@@ -5,12 +5,9 @@ using Microsoft.Extensions.Options;
 
 namespace TutorObservations.Web.Data.Mail;
 
-// Azure Communication Services Email. The EmailClient is built with retries off
-// (MailServiceCollectionExtensions): the outbox decides when to try again.
-//
-// Every outcome comes back as a MailSendResult; only the caller's own cancellation is thrown. If a
-// send threw, the outbox could not record the attempt, so a failing email would be retried forever
-// and never count against the sending limits.
+// Azure Communication Services email, with the client's retries off: the outbox decides retries.
+// Every outcome comes back as a MailSendResult (only our own cancellation throws), so the outbox
+// can record each attempt and count it against the limits.
 public sealed class AcsMailTransport(EmailClient client, IOptions<EmailOptions> options, ILogger<AcsMailTransport> logger)
     : IMailTransport
 {

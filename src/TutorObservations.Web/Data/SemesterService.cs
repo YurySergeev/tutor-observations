@@ -149,9 +149,8 @@ public sealed class SemesterService(IDbContextFactory<ApplicationDbContext> fact
         return result.Success ? result : await RefuseAsync(AuditActions.SemesterEdit, before.Name, result.Error!, semesterId);
     }
 
-    // Creates the semester and turns every New tutor into a Returning one, together or not at all.
-    // PAs and returning tutors are untouched. Nothing is deleted: earlier observations keep their
-    // own SemesterId, so every count that is scoped to a semester starts again from zero.
+    // Creates the semester and turns New tutors into Returning, all or nothing. Nothing is deleted:
+    // old observations keep their SemesterId, so per-semester counts start at zero.
     public async Task<SemesterResult> StartNewSemesterAsync(string name, DateTime start, DateTime end, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);

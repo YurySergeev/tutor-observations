@@ -4,10 +4,8 @@ namespace TutorObservations.Web.Data.Tracking;
 
 public sealed record TutorMatch(int TutorId, string FirstName, string LastName, string User, string? Status);
 
-// Looks tutors up by name or Kent username for the top-bar search box. Matching is
-// ObservationRules.Search, the same as the lookup on Statistics, so both find the same people. The
-// roster is a few hundred rows at most, so it is matched in memory, which also makes it
-// case-insensitive on every database.
+// Top-bar tutor search by name or username, using ObservationRules.Search like Statistics does.
+// Matched in memory (a few hundred rows), which also keeps it case-insensitive on any database.
 public sealed class TutorSearchService(IDbContextFactory<ApplicationDbContext> dbFactory)
 {
     public const int MinimumLength = 2;

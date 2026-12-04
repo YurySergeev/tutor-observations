@@ -15,9 +15,8 @@ public enum OutboxEmailStatus
     Failed,
 }
 
-// One email waiting to be sent, or the record of one that was. It holds no link: the one-time
-// password link is made when the email is sent (EmailOutboxProcessor), so nothing password-like is
-// ever stored. All times are UTC.
+// An email waiting to go, or the record of one that went. No link is stored: it's made at send time,
+// so nothing password-like is saved. Times are UTC.
 public class OutboxEmail
 {
     public int OutboxEmailId { get; set; }

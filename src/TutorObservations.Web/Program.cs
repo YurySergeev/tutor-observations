@@ -11,7 +11,7 @@ using TutorObservations.Web.Data.Import;
 using TutorObservations.Web.Data.Mail;
 using TutorObservations.Web.Data.Reports;
 
-// "dotnet run -- import <workbook.xlsx> ..." loads the ASC Excel workbook instead of starting the web server.
+// "dotnet run -- import <workbook.xlsx> ..." loads the ASC workbook instead of starting the site.
 var importArgs = args.Length > 0 && args[0] == ImportCommand.Name ? args[1..] : null;
 
 var builder = WebApplication.CreateBuilder(importArgs is null ? args : []);
@@ -54,9 +54,8 @@ builder.Services.ConfigureApplicationCookie(options =>
                 .SignedInAsync(context.Principal);
 });
 
-// Re-check the account behind a sign-in cookie at most a minute after it was last checked
-// (the default is 30 minutes). A cookie for a deleted account, or one from another local
-// database, is then rejected on the next page load instead of reaching pages that need the account.
+// Recheck the account behind the cookie every minute (default 30), so a deleted account or one from
+// another local database is rejected on the next page load.
 builder.Services.Configure<SecurityStampValidatorOptions>(o => o.ValidationInterval = TimeSpan.FromMinutes(1));
 
 // Database. Locally the connection string is a user-secret (see "Run it locally" in the README);
@@ -66,9 +65,8 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
         "Connection string 'DefaultConnection' not found. Locally, set it with: dotnet user-secrets set " +
         "\"ConnectionStrings:DefaultConnection\" \"<connection string>\" --project src/TutorObservations.Web (see the README).");
 
-// Blazor Server: pages inject IDbContextFactory<ApplicationDbContext> and create a short-lived
-// context per operation (await using var db = await DbFactory.CreateDbContextAsync();).
-// A scoped ApplicationDbContext is also registered for ASP.NET Core Identity.
+// Pages use IDbContextFactory with a short-lived context per operation; the scoped
+// ApplicationDbContext is for Identity.
 builder.Services.AddDbContextFactory<ApplicationDbContext>(options =>
     options.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure()));
 builder.Services.AddDatabaseDeveloperPageExceptionFilter();
@@ -95,8 +93,8 @@ builder.Services.AddSignInRateLimit(builder.Configuration);
 builder.Services.Configure<DataProtectionTokenProviderOptions>(o =>
     o.TokenLifespan = TimeSpan.FromDays(builder.Configuration.GetValue("Identity:PasswordLinkDays", 3)));
 
-// Identity's own pages (forgot password, change email, resend confirmation) stay without email: only invitations and
-// password links are sent, through the outbox (Data/Mail).
+// Identity's own pages don't send email; only invitations and password links go out, through the
+// outbox (Data/Mail).
 builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSender>();
 
 // Invitation and password-link emails. Off unless Email:Provider is set (see the README).

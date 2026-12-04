@@ -30,13 +30,9 @@ public sealed record AuditPage(IReadOnlyList<AuditEntry> Items, int Total, int P
     public int PageCount => Total == 0 ? 1 : (Total + PageSize - 1) / PageSize;
 }
 
-// The one way into the audit table. It only adds and searches: nothing in the app edits or deletes
-// an entry.
-//
-// A change to data adds its entry to the same DbContext as the change (AddAsync), so the two are
-// saved together: never a change without its entry, never an entry for a change that failed.
-// Things with no data change of their own (a sign-in, a download, a refusal) are written on their
-// own (RecordAsync).
+// The only way into the audit table: add and search, never edit or delete.
+// Data changes use AddAsync so the entry saves with the change or not at all; things with no change
+// of their own (sign-in, download, refusal) use RecordAsync.
 public sealed class AuditLog(IDbContextFactory<ApplicationDbContext> factory, TimeProvider clock, ICurrentUser currentUser)
 {
     public const int DefaultPageSize = 50;

@@ -1,13 +1,11 @@
-# Local setup in one go (Windows): the database, your settings, and a full set of fake demo data.
-#   powershell -ExecutionPolicy Bypass -File .\setup.ps1            first time
-#   powershell -ExecutionPolicy Bypass -File .\setup.ps1 -Reset     throw the data away and load a fresh demo
-#   powershell -ExecutionPolicy Bypass -File .\setup.ps1 -ResetPasswords
-#                                                    every account back to LocalDemo#2026 (also reloads the demo)
-# Safe to run again: settings you already have are kept, and without -Reset it never deletes anything.
-# Then: dotnet run --project src/TutorObservations.Web   and open http://localhost:5128
+# One-command local setup (Windows): the database, your settings and fake demo data.
+#   powershell -ExecutionPolicy Bypass -File .\setup.ps1 [-Reset | -ResetPasswords]
+#   -Reset           wipe the data and load a fresh demo
+#   -ResetPasswords  every account back to LocalDemo#2026 (reloads the demo too)
+# Safe to run again: nothing is deleted without -Reset.
 param(
     [switch]$Reset,
-    # Saves -Password over the one you have, and reloads the demo so its PA accounts get it too.
+    # Overwrites the saved password and reloads the demo so the PA accounts get it too.
     [switch]$ResetPasswords,
     # Used only when the settings aren't there yet.
     [string]$Database = 'TutorObservations',

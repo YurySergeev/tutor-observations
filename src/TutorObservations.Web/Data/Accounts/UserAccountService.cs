@@ -39,10 +39,9 @@ public static class LinkDelivery
     public const string Copy = "copy";
 }
 
-// Adding staff accounts and getting them their one-time password link, one at a time or in bulk.
-// The Users pages call this; only DbInitializer creates accounts any other way. Who may do what comes
-// from UserAdministrationService, checked here on every call: only a GA or the Department Head can add
-// accounts, and only the Department Head can add, email or make a link for a Department Head account.
+// Adds staff accounts (one or in bulk) and sends their one-time password links. Checks come from
+// UserAdministrationService on every call: a GA or the Dept Head can add accounts, and only the
+// Dept Head can add, email or make a link for a Dept Head account.
 public sealed class UserAccountService(
     UserManager<ApplicationUser> users,
     UserAdministrationService administration,
@@ -180,9 +179,8 @@ public sealed class UserAccountService(
         return new BulkPreview(rows, null);
     }
 
-    // Checks the text again (it may have changed since the preview), then adds every ready row and
-    // skips the rest. Each account is its own save, so people already added stay added if a later one
-    // fails. An unexpected exception stops the run (see below) and the result says where.
+    // Rechecks the text (it may have changed since the preview) and adds every ready row. Each account
+    // is its own save, so earlier ones stay if a later one fails.
     public async Task<BulkResult> CreateBulkAsync(string? text, string defaultRole, bool emailInvitations)
     {
         UserAdminAccess access;
@@ -237,9 +235,8 @@ public sealed class UserAccountService(
             : $"Stopped at line {stopped} after adding {added}. Paste the same list again and press Check: people already added will be skipped.");
     }
 
-    // Emails this user their link: an invitation if they never set a password, else a password link.
-    // Throws UserAdministrationException when the admin may not manage them or they are disabled, and
-    // InvalidOperationException when email is off: callers check EmailOn first.
+    // Emails an invitation (no password yet) or a password link. Throws if the admin can't manage them
+    // or email is off, so callers check EmailOn first.
     public async Task<QueuedEmail> QueueEmailAsync(string userId)
     {
         var user = await administration.GetManagedUserAsync(userId, AuditActions.UserEmailQueued);

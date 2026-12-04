@@ -2,8 +2,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace TutorObservations.Web.Data;
 
-// The filled-in ASC observation form for one observation (0..1 per observation, as in the class diagram).
-// Submitting it marks the observation Completed.
+// The filled-in ASC form for one observation (0..1 each). Submitting it completes the observation.
 public class ObservationForm
 {
     public int Id { get; set; }

@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Local setup in one go (macOS, Linux): the database, your settings, and a full set of fake demo data.
-#   bash setup.sh            first time
-#   bash setup.sh --reset    throw the data away and load a fresh demo
-#   bash setup.sh --reset-passwords
-#                            every account back to LocalDemo#2026 (also reloads the demo)
-# Safe to run again: settings you already have are kept, and without --reset it never deletes anything.
-# Then: dotnet run --project src/TutorObservations.Web   and open http://localhost:5128
+# One-command local setup (macOS, Linux): the database, your settings and fake demo data.
+#   bash setup.sh [--reset | --reset-passwords]
+#   --reset            wipe the data and load a fresh demo
+#   --reset-passwords  every account back to LocalDemo#2026 (reloads the demo too)
+# Safe to run again: nothing is deleted without --reset.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -16,7 +14,7 @@ PASSWORD="LocalDemo#2026"
 for arg in "$@"; do
   case "$arg" in
     --reset) RESET="--replace" ;;
-    # Saves the password over the one you have, and reloads the demo so its PA accounts get it too.
+    # Overwrites the saved password and reloads the demo so the PA accounts get it too.
     --reset-passwords) RESET_PASSWORDS="yes"; RESET="--replace" ;;
     *) echo "Unknown option: $arg (only --reset or --reset-passwords)"; exit 2 ;;
   esac

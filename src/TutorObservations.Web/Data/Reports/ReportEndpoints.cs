@@ -2,9 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace TutorObservations.Web.Data.Reports;
 
-// Downloads are plain GET endpoints rather than Blazor components, so the browser saves the file
-// itself: no JavaScript, no circuit, and the same shape as the DownloadPersonalData endpoint the
-// Identity scaffolding ships with.
+// Plain GET endpoints, not components, so the browser just saves the file: no JS, no circuit.
 public static class ReportEndpoints
 {
     public static IEndpointRouteBuilder MapReportEndpoints(this IEndpointRouteBuilder endpoints)

@@ -4,7 +4,7 @@ using TutorObservations.Web.Data;
 
 namespace TutorObservations.Web.Components.Account;
 
-// Remove the "else if (EmailSender is IdentityNoOpEmailSender)" block from RegisterConfirmation.razor after updating with a real implementation.
+// Identity's own emails are never sent; invitations and password links go through the outbox (see Program.cs).
 internal sealed class IdentityNoOpEmailSender : IEmailSender<ApplicationUser>
 {
     private readonly IEmailSender emailSender = new NoOpEmailSender();

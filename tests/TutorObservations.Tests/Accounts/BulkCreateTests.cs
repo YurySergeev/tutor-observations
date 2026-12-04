@@ -102,8 +102,8 @@ public class BulkCreateTests : IDisposable
         Assert.Contains(summaries, e => e.Outcome == AuditOutcome.Refused);
     }
 
-    // The failure is injected with a UserManager subclass (FailingUserManager in IdentityTestHost) that throws
-    // from CreateAsync for chosen emails: no production seam is needed, and it throws where a database error would.
+    // FailingUserManager (IdentityTestHost) throws from CreateAsync for chosen emails, right where a
+    // database error would, so the app code needs no test hook.
     [Fact]
     public async Task An_exception_part_way_stops_the_run_and_says_where()
     {

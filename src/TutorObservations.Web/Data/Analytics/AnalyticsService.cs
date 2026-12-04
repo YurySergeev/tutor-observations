@@ -103,9 +103,7 @@ public sealed class AnalyticsService(
         };
     }
 
-    // Night appointments start at 6 PM or later (6–8 PM, and 6–7 PM in the Library); day ones start
-    // 9 AM–5 PM. Every start time falls in exactly one, so the two filters always add up to All,
-    // including an appointment that starts between 5 and 6 PM or outside the usual hours.
+    // Night = starts at 6 PM or later, day = everything else, so Day + Night always equals All.
     public static readonly TimeSpan NightStartsAt = TimeSpan.FromHours(18);
 
     public static AnalyticsTimePeriod PeriodOf(DateTime start) =>

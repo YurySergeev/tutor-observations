@@ -2,14 +2,11 @@ using TutorObservations.Web.Data.Tracking;
 
 namespace TutorObservations.Web.Data.Scheduling;
 
-// Who most needs an observation, for ordering Find a Session. Pure, like ObservationRules:
-//
-//   1  new tutor, no observations          3  returning tutor, no observations
-//   2  new tutor, one observation          4  returning tutor, one observation
-//   5  everyone else (both done, or a PA), who can never be claimed anyway
-//
-// "One observation" means exactly one completed this semester. The 14-day gap is not part of the
-// tier: SchedulingRules measures it against the appointment's date and gives it as the reason.
+// Order for Find a Session, by who most needs an observation:
+//   1  new, none        3  returning, none
+//   2  new, one         4  returning, one
+//   5  everyone else (both done, or a PA)
+// "One" means one completed this semester. The 14-day gap is checked in SchedulingRules instead.
 public static class SessionPriority
 {
     public const int NewNoObservations = 1;

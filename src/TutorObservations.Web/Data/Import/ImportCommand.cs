@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace TutorObservations.Web.Data.Import;
 
-// Command-line entry point:
+// Usage:
 //   dotnet run --project src/TutorObservations.Web -- import <workbook.xlsx>
 //       --semester "Fall 2026" --start 2026-08-24 --end 2026-12-12 [--dry-run] [--replace] [--verbose]
 public static class ImportCommand

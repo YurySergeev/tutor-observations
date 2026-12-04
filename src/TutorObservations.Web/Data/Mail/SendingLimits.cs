@@ -1,20 +1,15 @@
 namespace TutorObservations.Web.Data.Mail;
 
-// The email service's sending limits (Azure-managed domain: 5 a minute and 10 an hour per
-// subscription). Sends are spaced by these, so the service should never have to refuse one.
-// An attempt counts whether or not it succeeded, as it does for the service. Only each email's
-// latest attempt is known: a retry replaces its earlier time, so the count can be a little low,
-// and the service's 429 covers that gap.
+// The email service's limits (Azure-managed domain: 5 a minute, 10 an hour). Sends are spaced to
+// stay under them. Only each email's latest attempt is kept, so the count can run a little low;
+// the service's 429 covers that.
 public static class SendingLimits
 {
-    // Added whenever a send has to wait for a window to clear. The service stamps each request on
-    // arrival, a little after our LastAttemptAt, and that delay varies; sending at exactly "a minute
-    // after" could still land inside its window.
+    // Extra wait after a window clears: the service stamps a request a little after our LastAttemptAt.
     public static readonly TimeSpan Margin = TimeSpan.FromSeconds(2);
 
-    // The earliest time (UTC) another email may go, given when the recent attempts were made.
-    // Times read back from the database come back with an unspecified kind; the result is always
-    // marked UTC so it converts correctly to local time for display.
+    // Earliest UTC time the next email may go. Always marked UTC, since database times come back
+    // Unspecified and would convert wrong for display.
     public static DateTime NextSlot(IEnumerable<DateTime> recentAttempts, DateTime now, int perMinute, int perHour)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(perMinute);
@@ -37,9 +32,8 @@ public static class SendingLimits
         return DateTime.SpecifyKind(slot, DateTimeKind.Utc);
     }
 
-    // When the last of `count` more emails should go, if nothing else is sent meanwhile and the
-    // site stays awake. For the "last one at about 4:40 PM" line on the Users page. `count` should
-    // include the emails already waiting, not just the new ones.
+    // When the last of `count` emails (including ones already waiting) should go, if nothing else is
+    // sent and the site stays awake. For the "last one at about..." line on the Users page.
     public static DateTime LastOf(int count, IEnumerable<DateTime> recentAttempts, DateTime now, int perMinute, int perHour)
     {
         var attempts = recentAttempts.ToList();

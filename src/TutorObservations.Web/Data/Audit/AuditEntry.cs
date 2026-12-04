@@ -2,9 +2,8 @@ using System.ComponentModel.DataAnnotations;
 
 namespace TutorObservations.Web.Data.Audit;
 
-// One thing a user did, written when they did it. Append only: nothing in the app edits or
-// deletes these rows. Who did it is stored as it was at the time (email and role), so the log
-// still reads correctly after the account is renamed, given another role or removed.
+// One user action. Append only. Who did it is stored as it was then (email and role), so the log
+// still reads right after the account changes or is removed.
 public class AuditEntry
 {
     public long AuditEntryId { get; set; }

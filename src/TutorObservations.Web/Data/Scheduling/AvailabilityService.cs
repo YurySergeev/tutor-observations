@@ -52,9 +52,8 @@ public class AvailabilityService(IDbContextFactory<ApplicationDbContext> factory
         return new SchedulingResult(true, null);
     }
 
-    // Only the observer the block belongs to may remove it. The check is here, where the work is
-    // done, so the page offering only your own blocks is not the only thing standing in the way.
-    // A block that is already gone counts as removed.
+    // Only the block's owner may remove it, checked here and not just on the page.
+    // A block that's already gone counts as removed.
     public async Task<SchedulingResult> RemoveAsync(int id, int programAssistantId)
     {
         await using var db = await factory.CreateDbContextAsync();

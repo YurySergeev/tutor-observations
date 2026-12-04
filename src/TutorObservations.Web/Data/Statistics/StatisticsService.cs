@@ -4,16 +4,15 @@ using TutorObservations.Web.Data.Tracking;
 
 namespace TutorObservations.Web.Data.Statistics;
 
-// Loads the selected semester (current by default) and hands it to SemesterStatistics. The roster rows come from
-// TrackingService, so the page counts exactly the tutors and dates the lookup grid shows.
+// Loads the selected semester (current by default) for SemesterStatistics. Roster rows come from
+// TrackingService, so the page counts the same tutors and dates the grid shows.
 public sealed class StatisticsService(
     IDbContextFactory<ApplicationDbContext> factory,
     TrackingService tracking,
     SemesterService semesters,
     TimeProvider clock)
 {
-    // Null when no semester exists yet. The per-observer figures are for GA and Dept Head only:
-    // the caller says whether the signed-in user is one, and without it none are returned.
+    // Null when there's no semester yet. Per-observer figures only come back when includeObservers is set.
     public Task<SemesterStatisticsResult?> GetAsync(bool includeObservers, CancellationToken ct = default) =>
         GetAsync(includeObservers, semesterId: null, ct);
 

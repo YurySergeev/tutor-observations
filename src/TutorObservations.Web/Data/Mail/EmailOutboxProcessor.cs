@@ -5,11 +5,9 @@ using TutorObservations.Web.Data.Accounts;
 
 namespace TutorObservations.Web.Data.Mail;
 
-// Sends what is due in the outbox, oldest first, as fast as the sending limits allow.
-// Runs in EmailOutboxWorker; tests call it directly with a fake clock and transport.
-// Assumes one running copy of the app (the Container App has max-replicas 1). During a deploy the
-// old and new revisions overlap for a few seconds, so an email due at that moment could go twice.
-// That is accepted: delivery is at-least-once, and both links work until one is used.
+// Sends due emails, oldest first, within the sending limits. Run by EmailOutboxWorker.
+// Assumes one running copy (max-replicas 1). A deploy overlap could send one email twice, which is
+// fine since both links work until one is used.
 public sealed class EmailOutboxProcessor(
     IDbContextFactory<ApplicationDbContext> factory,
     UserManager<ApplicationUser> users,
@@ -55,9 +53,8 @@ public sealed class EmailOutboxProcessor(
             }
 
             var throttled = await SendAsync(next, now, o, ct);
-            // Not cancellable: a scale-to-zero or deploy cancels ct, the service may already have accepted
-            // the email, and the result must be recorded or it would be sent again. One send plus one save
-            // fit easily within the 30-second shutdown.
+            // Not cancellable: the service may have accepted the email, so the result must be saved or
+            // it would go again. One send and one save fit in the 30-second shutdown.
             await db.SaveChangesAsync(CancellationToken.None);
             if (throttled)
             {

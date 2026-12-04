@@ -1,16 +1,12 @@
 using System.Globalization;
 using TutorObservations.DemoData;
 
-// Writes fake demo data for the hosted demo and for local testing. Fake people only.
-//
+// Fake demo data (fake people only). Same --seed and --today give the same data.
 //   dotnet run --project tools/TutorObservations.DemoData -- --out demo-data/demo-workbook.xlsx
 //       --appointments-out demo-data/demo-appointments.csv --seed 2026
 //       [--today 2026-11-10] [--start 2026-08-24] [--end 2026-12-12]
-//
-// Same --seed and --today give the same data. Pass --today when the file has to match one generated earlier.
-//
-// Or a whole site, with forms, PA accounts and two semesters, straight into a database (DemoSiteCommand):
-//   dotnet run --project tools/TutorObservations.DemoData -- site [--replace] [--dry-run]
+// Or a whole site straight into a database (DemoSiteCommand):
+//   dotnet run --project tools/TutorObservations.DemoData -- site [--local] [--replace] [--dry-run]
 
 if (args.Length > 0 && args[0] == DemoSiteCommand.Name)
 {

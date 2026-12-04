@@ -2,7 +2,7 @@ using ClosedXML.Excel;
 
 namespace TutorObservations.Tests.Import;
 
-// Builds a small workbook laid out like the ASC "Observation Tracking & Scheduling" file, with fake people only.
+// A small workbook laid out like the ASC tracking file, with fake people only.
 internal static class TestWorkbook
 {
     public static MemoryStream Create(Action<XLWorkbook>? customize = null)

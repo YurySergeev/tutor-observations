@@ -12,11 +12,9 @@ public sealed record UserAdminAccess(string UserId, bool IsDepartmentHead, Audit
     public bool CanManage(IEnumerable<string> targetRoles) => IsDepartmentHead || !targetRoles.Contains(Roles.DepartmentHead);
 }
 
-// Who may manage which accounts, and the account changes other than adding people: role changes,
-// deleting and disabling. Adding accounts, password links and emails are in UserAccountService,
-// which asks this service for the same checks (GetAccessAsync, GetManagedUserAsync).
-// Identity and its audit entry share the scoped Identity DbContext and transaction. Every action
-// re-reads the actor's stored roles: an old cookie or a forged form cannot grant admin powers.
+// Who may manage which accounts, plus role changes, deleting and disabling (adding is in
+// UserAccountService). Every action re-reads the actor's roles, so an old cookie or a forged form
+// can't grant admin rights. The change and its audit entry save in one transaction.
 public sealed class UserAdministrationService(UserManager<ApplicationUser> users, ApplicationDbContext db,
     AuditLog audit, ICurrentUser currentUser)
 {

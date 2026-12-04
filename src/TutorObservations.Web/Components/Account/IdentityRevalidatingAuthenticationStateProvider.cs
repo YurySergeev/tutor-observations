@@ -7,18 +7,15 @@ using TutorObservations.Web.Data;
 
 namespace TutorObservations.Web.Components.Account;
 
-// This is a server-side AuthenticationStateProvider that revalidates the security stamp for the connected user
-// every minute an interactive circuit is connected.
+// Rechecks the signed-in user's security stamp every minute while a circuit is connected.
 internal sealed class IdentityRevalidatingAuthenticationStateProvider(
         ILoggerFactory loggerFactory,
         IServiceScopeFactory scopeFactory,
         IOptions<IdentityOptions> options)
     : RevalidatingServerAuthenticationStateProvider(loggerFactory)
 {
-    // The same minute as the cookie check in Program.cs (SecurityStampValidatorOptions), so a page that
-    // is already open loses a removed role, a lock or a deleted account as quickly as the next page
-    // load does. The template's 30 minutes let an open page keep old rights for that long. The check is
-    // one small query per open page.
+    // One minute, same as the cookie check in Program.cs, so an open page loses a removed role, lock
+    // or deleted account quickly. The template's 30 minutes was too long.
     protected override TimeSpan RevalidationInterval => TimeSpan.FromMinutes(1);
 
     protected override async Task<bool> ValidateAuthenticationStateAsync(

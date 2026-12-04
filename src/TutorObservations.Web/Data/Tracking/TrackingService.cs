@@ -6,10 +6,8 @@ namespace TutorObservations.Web.Data.Tracking;
 
 public class TrackingException(string message) : Exception(message);
 
-// Reads and updates the tracking roster and observation forms for the current semester.
-// Pages call this instead of using the DbContext directly, so the rules live in one place.
-// Adding, editing, deleting and taking tutors off the roster are for GAs and the Dept Head only,
-// checked here as well as on the page.
+// Roster and observation-form reads and writes for the current semester, so the rules live in one
+// place. Adding, editing, deleting and roster removal are GA / Dept Head only, checked here too.
 public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFactory, TimeProvider clock, SemesterService semesters, AuditLog audit,
     ICurrentUser currentUser)
 {
@@ -174,9 +172,8 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
         }).ToList();
     }
 
-    // A new tutor joins the current semester's roster. A username that is already saved, for a tutor
-    // who is not on this semester's roster (back after a semester off), puts that tutor back on it
-    // with the names and status typed here, instead of making a second tutor.
+    // Adds a tutor to the current roster. A known username (back after a semester off) puts that tutor
+    // back with the details typed here instead of making a duplicate.
     public Task AddTutorAsync(TutorRow row, CancellationToken ct = default) =>
         AuditedAsync(AuditActions.TutorAdd, NameOf(row), null, async () =>
         {
@@ -405,7 +402,7 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             throw new TrackingException("Observ 2 can't be before Observ 1.");
         }
 
-        // With no semester there is nothing to set: dates were refused up front (RefuseDatesWithoutSemesterAsync).
+        // No semester, nothing to set: dates were already refused (RefuseDatesWithoutSemesterAsync).
         if (await CurrentSemesterIdAsync(ct) is not { } semesterId)
         {
             return;
@@ -496,9 +493,8 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
         return new FormTabs(tabs, open.FirstOrDefault(o => !o.HasForm)?.ObservationId);
     }
 
-    // The saved form of this tutor's observation, or a new one pre-filled from it. An id that is not
-    // this tutor's, or none, gives a blank form for a new observation (ObservationId null).
-    // PreviousGoal is the goal from this tutor's latest submitted observation before this one.
+    // The saved form for this observation, or a blank one if the id isn't this tutor's.
+    // PreviousGoal is the goal from their last submitted observation.
     public async Task<LoadedForm> LoadFormAsync(int tutorId, int? observationId, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -540,9 +536,8 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
         }, observation.MeetingType, previousGoal);
     }
 
-    // The tutor's latest submitted observation in the same semester, before this one. "This one" is
-    // the observation being edited, or a new observation in the current semester. Numbers are per
-    // semester, and only given on submit, so a scheduled Observation 2 still finds Observation 1.
+    // The tutor's last submitted observation this semester before this one. Numbers are only given on
+    // submit, so a scheduled Observation 2 still finds Observation 1.
     private async Task<PreviousGoal?> PreviousGoalAsync(ApplicationDbContext db, int tutorId, Observation? observation,
         CancellationToken ct)
     {
@@ -565,10 +560,8 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
             .FirstOrDefaultAsync(ct);
     }
 
-    // Saves a draft or submits the form. With no observation id, the first save creates a new
-    // observation for the current semester, owned by observerProgramAssistantId (so it shows on that
-    // person's My Schedule). Submitting completes it and numbers it (ObservationNumbering).
-    // Recorded as a draft save or a submit, with which observation; never the written feedback.
+    // Saves a draft or submits. With no id, the first save creates the observation for this observer
+    // (so it shows on My Schedule). Submitting completes and numbers it. Audited without the feedback.
     public async Task<SavedForm> SaveFormAsync(int tutorId, int? observationId, ObservationForm form, string status,
     string? userId, string? userName, int? observerProgramAssistantId, bool dropIn = false,
     CancellationToken ct = default, MeetingType? meetingType = null)
@@ -599,9 +592,8 @@ public sealed class TrackingService(IDbContextFactory<ApplicationDbContext> dbFa
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
 
-        // A submitted form is an evaluation on record: it stays submitted, and only the person who
-        // wrote it, a GA or the Dept Head can change it. The form's saved state is read here, never
-        // taken from the page's copy, and the person who wrote it stays its observer.
+        // A submitted form stays submitted, and only its writer, a GA or the Dept Head can change it.
+        // State comes from the database, not the page, and the writer stays the observer.
         var wasSubmitted = false;
         var (pageVersion, pageStatus) = (form.Version, form.Status);
         if (form.Id != 0)

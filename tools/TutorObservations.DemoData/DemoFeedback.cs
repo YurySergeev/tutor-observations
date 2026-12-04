@@ -2,9 +2,8 @@ using TutorObservations.Web.Data;
 
 namespace TutorObservations.DemoData;
 
-// What an observer writes on the form, made up from short phrases that fit the ratings: the strongest
-// rubric rows give "did well", the weakest gives "could do better", the goal and the action steps.
-// Everything here is invented; nothing comes from real evaluations.
+// Made-up form text that fits the ratings: the best rubric rows become "did well", the weakest
+// "could do better", plus a goal and action steps. Nothing from real evaluations.
 internal static class DemoFeedback
 {
     // One entry per RubricData.Rows row, in the same order.

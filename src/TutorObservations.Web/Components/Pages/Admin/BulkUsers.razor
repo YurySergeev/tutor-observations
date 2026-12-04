@@ -27,9 +27,8 @@
     <div class="alert alert-danger" role="alert">@error</div>
 }
 
-@* A second press while the first is posting would only add "already has an account" rows. The button is not
-   disabled: a disabled submitter is not posted, and Bulk.Command would be lost.
-   The handler sits on a wrapper because EditForm has its own OnSubmit parameter. *@
+@* Ignore a second press while posting. Not disabled, because a disabled submitter isn't posted and
+   Bulk.Command would be lost. The wrapper is because EditForm has its own OnSubmit. *@
 @if (access is not null)
 {
 <div onsubmit="if (this.dataset.sent) return false; this.dataset.sent = '1';">

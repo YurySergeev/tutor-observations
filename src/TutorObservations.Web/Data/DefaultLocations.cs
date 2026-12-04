@@ -8,9 +8,8 @@ public static class DefaultLocations
 {
     public static readonly IReadOnlyList<string> Names = ["Tri Towers", "Eastway"];
 
-    // Adds each default name that no saved location already covers, and returns what it added.
-    // "Covers" ignores case, spaces and punctuation, and allows more after it: a site that already has
-    // "Tri-Towers" or "Eastway 102" gets no second, near-identical location.
+    // Adds each default name no saved location covers yet (ignoring case, spaces and punctuation, prefix
+    // match), so "Tri-Towers" or "Eastway 102" don't get a near duplicate. Returns what it added.
     public static async Task<IReadOnlyList<string>> AddMissingAsync(ApplicationDbContext db, CancellationToken ct = default)
     {
         var saved = (await db.Locations.Select(l => l.Name).ToListAsync(ct)).Select(Key).ToList();

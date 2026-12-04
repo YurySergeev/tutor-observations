@@ -2,9 +2,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace TutorObservations.Web.Data;
 
-// One tutor on one semester's roster. The tutor grid, Statistics, Observe Now and the reports count
-// only the tutors on the semester's roster, so a tutor who leaves drops off the next semester and
-// keeps every observation and form from the semesters they worked.
+// One tutor on one semester's roster. Everything counts only rostered tutors, so someone who leaves
+// drops off the next semester but keeps their history.
 public class SemesterTutor
 {
     public int SemesterId { get; set; }
@@ -14,11 +13,8 @@ public class SemesterTutor
     public Tutor Tutor { get; set; } = null!;
 }
 
-// Who is on a semester's roster, and the writes that change it.
-//
-// A semester from before rosters existed has no roster rows at all, and counts every tutor, as it
-// always did. The first change to such a roster saves that full list first (EnsureSavedAsync), so
-// taking one tutor off never empties it; starting the next semester saves it as well.
+// Roster reads and writes. Old semesters with no roster rows count every tutor; the first change
+// saves that full list first (EnsureSavedAsync), so taking one off never empties it.
 public static class SemesterRoster
 {
     // Tutors on the semester's roster. With no semester at all (none set up yet), every tutor.
@@ -60,11 +56,9 @@ public static class SemesterRoster
         await db.SaveChangesAsync(ct);
     }
 
-    // A new semester starts with the roster of the one before it (the latest that starts earlier), or
-    // with every tutor when there is none. If the one before has no roster rows, the tutors it counts
-    // today are saved onto it too, so tutors added from now on don't appear in it.
-    // Returns how many tutors the new semester starts with, PAs not counted (the number the Semesters
-    // page and Statistics show). The caller saves.
+    // A new semester copies the previous roster, or every tutor if there is none. A previous semester
+    // with no rows gets its current list saved, so tutors added later don't show up in it.
+    // Returns the tutor count without PAs. The caller saves.
     public static async Task<int> CopyFromPreviousAsync(ApplicationDbContext db, Semester semester, CancellationToken ct = default)
     {
         var previousId = await db.Semesters

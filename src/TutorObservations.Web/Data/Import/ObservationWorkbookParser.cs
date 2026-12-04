@@ -4,15 +4,11 @@ using ClosedXML.Excel;
 
 namespace TutorObservations.Web.Data.Import;
 
-// Reads the ASC workbook. Columns are found by their header text, not by position, so the
-// parser keeps working if staff insert or move columns. Formula columns ("New Tutor?",
-// "Observ Count", "Latest Observ") are ignored: the database recomputes those.
-//
-// Tabs it understands:
-//   Tracking            one row per tutor: name, USER, Status, Observ 1, Observ 2, Staff Notes
-//                       plus the PA list (First / Last / Initials) to the right
-//   scheduling tabs     every visible tab whose header row has "Observing PA" and "Tutor Name"
-//                       (one per month, e.g. "Aug 30 to Sept 30"); TEMPLATE / example tabs are skipped
+// Reads the ASC workbook. Columns are found by header text, so moved columns still work. Formula
+// columns (New Tutor?, Observ Count, Latest Observ) are ignored and recomputed.
+//   Tracking          one row per tutor, plus the PA list (First / Last / Initials) to the right
+//   scheduling tabs   every visible tab with "Observing PA" and "Tutor Name" headers (one a month);
+//                     TEMPLATE / example tabs are skipped
 public static partial class ObservationWorkbookParser
 {
     private const string TrackingSheet = "Tracking";

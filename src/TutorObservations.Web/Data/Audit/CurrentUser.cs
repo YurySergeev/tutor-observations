@@ -46,10 +46,8 @@ public interface ICurrentUser
     string? IpAddress { get; }
 }
 
-// Interactive pages run in a circuit, where the user comes from the AuthenticationStateProvider and
-// HttpContext is absent or out of date. Static pages (sign-in, Users) and minimal-API endpoints
-// (sign-out, CSV downloads) have a current HttpContext, and there the provider may not be set up and
-// throws. So: the provider first, the request second, anonymous last.
+// Interactive pages get the user from the AuthenticationStateProvider; static pages and endpoints
+// have an HttpContext and the provider may throw. So: provider, then request, then anonymous.
 public sealed class CurrentUser(IHttpContextAccessor http, AuthenticationStateProvider auth) : ICurrentUser
 {
     public async Task<AuditActor> GetAsync()

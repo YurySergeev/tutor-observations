@@ -1,8 +1,7 @@
 namespace TutorObservations.Web.Data.Mail;
 
-// Runs EmailOutboxProcessor whenever an email is queued or one becomes due. With nothing waiting
-// it sleeps on OutboxSignal and does not touch the database. When the Container App scales to
-// zero this stops with it; waiting emails stay Pending and go at the next start.
+// Runs EmailOutboxProcessor when an email is queued or comes due; otherwise sleeps on OutboxSignal
+// without touching the database. Pending emails survive a scale to zero and go at the next start.
 public sealed class EmailOutboxWorker(
     IServiceScopeFactory scopes, OutboxSignal signal, TimeProvider clock, ILogger<EmailOutboxWorker> logger)
     : BackgroundService

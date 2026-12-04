@@ -18,14 +18,12 @@ public class ImportPreview
     public int ToUpdate { get; set; }
     public int Unchanged { get; set; }
 
-    // Appointments already saved for the days this export covers that the export does not mention.
-    // Reported only: the importer never cancels anything, because an export that covers part of a
-    // day would otherwise delete real appointments and the observations booked on them.
+    // Saved appointments on the covered days that the export doesn't list. Reported only, never
+    // cancelled: a partial-day export would otherwise wipe real appointments and their observations.
     public List<string> MissingFromExport { get; } = new();
 
-    // Tutors with appointments in this file who are not on that semester's roster (taken off it, or
-    // never put on). Their appointments are saved either way, but can't be claimed and count nowhere
-    // until the tutor is back on it, which ApplyAsync does unless told not to.
+    // Tutors in the file who aren't on that semester's roster. Their appointments are saved but can't
+    // be claimed until they're back on it, which ApplyAsync does unless told not to.
     public List<OffRosterAppointments> OffRoster { get; } = new();
 }
 
@@ -33,13 +31,10 @@ public sealed record OffRosterAppointments(int TutorId, string TutorName, int Se
 
 public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory, AuditLog audit)
 {
-    // Confirmed against the real export (example_appointments_export.csv, November 2026), whose
-    // header row is:
+    // Matches the real export's header (example_appointments_export.csv, Nov 2026):
     //   Appointment ID,Student Name,Student Email,Tutor Username,Start Time,End Time,Course,Location
-    // The other spellings are kept as a cushion in case Navigate is reconfigured.
-    //
-    // Student Name and Student Email are present in the file and are deliberately absent from this
-    // table, so there is no way for the importer to read them. See AppointmentImportTests.
+    // Other spellings are a cushion in case Navigate changes. Student Name and Email are left out on
+    // purpose so the importer can't read them (see AppointmentImportTests).
     private static readonly Dictionary<string, string[]> Aliases = new()
     {
         ["id"]       = ["appointment id", "appt id", "appointmentid", "id"],
@@ -169,9 +164,8 @@ public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory
             .ToList();
     }
 
-    // Saves the changes: adds new sessions and updates changed ones. putBackOnRoster: tutors in
-    // preview.OffRoster go back on that semester's roster, since Navigate says they are tutoring.
-    // Returns how many appointments were added and updated, and how many tutors were put back.
+    // Adds new sessions and updates changed ones. putBackOnRoster puts preview.OffRoster tutors back on
+    // the roster, since Navigate says they're tutoring. Returns added, updated and put-back counts.
     public async Task<(int Added, int Updated, int PutBack)> ApplyAsync(ImportPreview preview, bool putBackOnRoster = true)
     {
         await using var db = await factory.CreateDbContextAsync();
@@ -221,9 +215,7 @@ public class AppointmentImporter(IDbContextFactory<ApplicationDbContext> factory
             s.LastImportedAt = now;
         }
 
-        // Nothing is cancelled here on purpose. An export covering part of a day would otherwise
-        // delete appointments it simply does not mention, along with the observations booked on
-        // them. Appointments Navigate dropped are listed in the preview for a GA to cancel by hand.
+        // Nothing is cancelled on purpose (see MissingFromExport); a GA cancels those by hand.
 
         var days = preview.Rows.Count == 0
             ? "no appointments"

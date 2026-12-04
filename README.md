@@ -8,6 +8,16 @@ Blazor Server on .NET 10, EF Core with SQL Server, ASP.NET Core Identity. Pages 
 through services; there is no separate API. Only accounts created by a Graduate Assistant (GA) or the
 Department Head can sign in.
 
+**Live demo:** https://ca-tutorobs-web.happysmoke-0cd100db.canadacentral.azurecontainerapps.io
+(fake data only; test sign-ins on request). It scales to zero, so the first page after a quiet spell
+can take up to a minute. To run it yourself, see [Run it locally](#run-it-locally-windows-macos-linux).
+
+| Calendar | Find a Session |
+|---|---|
+| ![Calendar: a month of claimed, completed and released observations](docs/screenshots/calendar.png) | ![Find a Session: the week's appointments in priority order](docs/screenshots/find-a-session.png) |
+| **Statistics** | **My Schedule** |
+| ![Statistics: semester progress and observations by status](docs/screenshots/statistics.png) | ![My Schedule: a PA's claimed and finished observations](docs/screenshots/my-schedule.png) |
+
 ## What is in it
 
 | Page | Who | What it is for |
@@ -66,6 +76,22 @@ The things worth knowing before changing anything:
 - **Roles are checked where the work is done**, not only by hiding a button. Roles: `PA`, `GA`,
   `DeptHead`.
 - **Interactive pages use `IDbContextFactory`**, and all time comes from `TimeProvider`.
+
+## Known limitations
+
+- **Email is slow on purpose.** The free Azure-managed email domain allows 5 emails a minute and 10 an
+  hour, so the outbox spaces them out. Adding a big list of users with invitations takes a while; the
+  Users page says when the last one should go. Copying the link instead is instant.
+- **One copy of the app.** The Container App runs at most one replica and scales to zero when idle,
+  which keeps it free but means a slow first page. During a deploy an email can, rarely, go twice.
+- **The free database can pause.** The Azure SQL free offer pauses once the monthly allowance is used
+  up, and the site is down until it resets.
+- **Appointments come in by CSV.** There is no live connection to Navigate; a GA uploads the export.
+  The old Excel workbook is loaded once, from the command line.
+- **No student data.** The importer never reads student names or emails, so nothing can be looked up
+  by student.
+- **Sign-in is local accounts only.** No Kent single sign-on; GAs and the Dept Head create accounts.
+- **One time zone.** Times are Eastern (the hosted app sets `TZ=America/New_York`).
 
 ## Run it locally (Windows, macOS, Linux)
 

@@ -50,10 +50,8 @@ public sealed class EmailOutbox(
 {
     public bool On => feature.On;
 
-    // Returns false, and queues nothing, when the user already has an email waiting: both kinds
-    // deliver a set-password link, so a second one would only be a duplicate. The check below
-    // catches the usual case; the database's one-pending-email-per-user index catches two requests
-    // that both pass it at once, and the loser of that race returns false too.
+    // False, and nothing queued, if the user already has an email waiting (both kinds carry a
+    // set-password link). The one-pending-per-user index catches two requests racing past this check.
     public async Task<bool> QueueAsync(ApplicationUser user, OutboxEmailKind kind, CancellationToken ct = default)
     {
         if (!On)
@@ -84,9 +82,8 @@ public sealed class EmailOutbox(
         }
         catch (DbUpdateException)
         {
-            // The failed row is still tracked by db, so look again through a fresh context. If the
-            // other request's email is there, it already woke the sender; otherwise it was
-            // something else, and the caller should hear about it.
+            // The failed row is still tracked, so check with a fresh context. If the other request's email is
+            // there it already woke the sender; otherwise rethrow.
             await using var fresh = await factory.CreateDbContextAsync(ct);
             if (await HasPendingAsync(fresh, user.Id, ct))
             {

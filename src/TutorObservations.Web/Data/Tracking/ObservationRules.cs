@@ -1,11 +1,9 @@
 namespace TutorObservations.Web.Data.Tracking;
 
-// The observation rules in one place (from Paige's Find An Observation page and the ASC requirements),
-// so the tracking grid, the Find An Observation page and later the scheduler all agree.
-//
-//  * Every tutor needs 2 completed observations per semester. PAs are not observed.
-//  * Status "New" = new tutor, null = returning tutor, "PA" = Program Assistant.
-//  * Observation 2 is only due 2 weeks after Observation 1 (no re-observing within 2 weeks).
+// The ASC observation rules in one place, so the grid, Find a Session and the scheduler agree:
+//  * Every tutor needs 2 completed observations a semester. PAs aren't observed.
+//  * Status "New" = new tutor, null = returning, "PA" = Program Assistant.
+//  * Observation 2 is due 2 weeks after Observation 1.
 public static class ObservationRules
 {
     public const int RequiredObservations = 2;
@@ -60,9 +58,8 @@ public static class ObservationRules
         return latest is null || latest.Value.Date <= today.Date.AddDays(-DaysBetweenObservations);
     }
 
-    // Whether this tutor may be observed on a given date. CanBeScheduled asks about today, which is
-    // right for the tracking grid; this measures the 14-day gap against the date of the session being
-    // claimed, so a future slot that clears the gap is bookable even when today does not.
+    // Like CanBeScheduled, but measures the 14-day gap against the session date instead of today, so a
+    // future slot past the gap is bookable.
     public static bool CanBeObservedOn(TutorRow t, DateTime sessionDate)
     {
         if (IsProgramAssistant(t) || t.ObsCount >= RequiredObservations)
@@ -86,8 +83,8 @@ public static class ObservationRules
         _ => tutors,
     };
 
-    // Tutor search, on Statistics and in the top bar: tutors whose last name, first name or Kent
-    // username contains the text, or whose name does as "Last, First" or "First Last". Blank text keeps everyone.
+    // Tutor search (Statistics and the top bar): matches last name, first name, username,
+    // "Last, First" or "First Last". Blank text keeps everyone.
     public static IEnumerable<TutorRow> Search(string? text, IEnumerable<TutorRow> tutors)
     {
         var wanted = text?.Trim();

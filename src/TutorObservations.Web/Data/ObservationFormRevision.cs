@@ -3,9 +3,8 @@ using System.Text.Json;
 
 namespace TutorObservations.Web.Data;
 
-// A submitted form as it was just before someone changed it. A correction never erases what the
-// evaluation said: each change keeps the version it replaced. Like the form itself, the content is
-// shown only on the form page, never in reports or the audit log.
+// A submitted form as it was before an edit, so a correction never erases the original.
+// Shown only on the form page, never in reports or the audit log.
 public class ObservationFormRevision
 {
     public int Id { get; set; }

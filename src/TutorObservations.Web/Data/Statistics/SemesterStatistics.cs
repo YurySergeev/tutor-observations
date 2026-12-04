@@ -70,9 +70,8 @@ public sealed record SemesterStatisticsResult(
     public int ObservationsStillNeeded => ObservationsRequired - ObservationsCounted;
 }
 
-// Every number on the Statistics page, worked out from the roster rows and the observations of the
-// semester. Pure: no database and no clock, so each rule can be tested directly. Who is new,
-// returning or a PA, and when Observation 2 is due, are decided by ObservationRules.
+// Every number on the Statistics page, from the semester's roster and observations. No database or
+// clock, so each rule is testable. New / returning / PA and due dates come from ObservationRules.
 public static class SemesterStatistics
 {
     public const string Unassigned = "Unassigned";

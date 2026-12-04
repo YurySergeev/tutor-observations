@@ -41,7 +41,7 @@ public sealed class RosterImportPreview
 
     public IReadOnlyList<RosterImportChange> Changes { get; }
 
-    // Tutors on the semester's roster (every saved tutor while there is no semester) who are not in the file.
+    // Tutors on the roster (or every tutor, with no semester yet) who aren't in the file.
     public IReadOnlyList<RosterTutorSnapshot> Missing { get; }
     public IReadOnlyList<string> Problems { get; }
     internal IReadOnlyList<RosterTutorSnapshot> Baseline { get; }
@@ -63,10 +63,8 @@ public sealed class RosterImportPreview
 
 public sealed record RosterImportResult(int Added, int Updated, int Unchanged, int Missing, int Joined = 0, int Removed = 0);
 
-// Only the roster fields from the CSV are written. Notes, observations, forms, sessions and
-// accounts are untouched, and no tutor is ever deleted. Everyone in the file goes on the chosen
-// semester's roster. Tutors missing from the file stay on it, so a partial file is safe, unless the
-// GA asks for them to be taken off that semester's roster (their history stays).
+// Writes roster fields only and never deletes a tutor. Everyone in the file goes on the chosen
+// semester's roster; anyone missing stays on it unless the GA asks to take them off.
 public sealed class RosterCsvImporter(IDbContextFactory<ApplicationDbContext> factory, AuditLog audit, ICurrentUser currentUser)
 {
     public const int MaxRows = 5000;

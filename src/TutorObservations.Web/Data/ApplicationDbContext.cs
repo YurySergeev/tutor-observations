@@ -85,16 +85,13 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
                 .IsUnique()
                 .HasFilter("[ObservationNumber] IS NOT NULL AND [SemesterId] IS NOT NULL");
 
-            // Claim races are settled by these two. Status is stored as text, so the filter
-            // matches 'Scheduled' rather than an ordinal. Cancelling or marking a no-show
-            // leaves the filter and frees both the appointment and the tutor.
+            // These two settle claim races. Status is text, so the filter matches 'Scheduled'; a cancel or
+            // no-show drops out of it and frees the appointment and the tutor.
             o.HasIndex(x => x.TutoringSessionId)
                 .IsUnique()
                 .HasFilter("[Status] = 'Scheduled' AND [TutoringSessionId] IS NOT NULL");
-            // Scoped to claims (TutoringSessionId set). Observations imported from the old
-            // workbook can legitimately have several scheduled rows per tutor across semesters,
-            // so this backstop only covers rows the scheduler created. The full
-            // one-in-flight-per-tutor rule lives in SchedulingRules.
+            // Claims only (TutoringSessionId set): workbook imports can have several scheduled rows per tutor.
+            // The full one-per-tutor rule is in SchedulingRules.
             o.HasIndex(x => x.TutorId)
                 .IsUnique()
                 .HasFilter("[Status] = 'Scheduled' AND [TutoringSessionId] IS NOT NULL");

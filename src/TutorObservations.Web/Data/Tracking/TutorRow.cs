@@ -4,9 +4,8 @@ namespace TutorObservations.Web.Data.Tracking;
 // whose roster they were on, or null if they have never been on one.
 public sealed record OffRosterTutor(int Id, string TutorName, string User, string? Status, string? LastOnRoster);
 
-// One tutor as the tracking grid shows it: roster fields plus the dates of Observation 1 and 2
-// for the current semester. Observ1 / Observ2 are the completed dates of the tutor's observations
-// numbered 1 and 2; editing them in the grid updates those observations.
+// One tutor on the tracking grid: roster fields plus the dates of Observation 1 and 2 this semester.
+// Editing Observ1 / Observ2 updates those observations.
 public sealed class TutorRow
 {
     public int Id { get; set; }                  // TutorId

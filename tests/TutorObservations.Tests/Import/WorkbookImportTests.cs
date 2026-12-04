@@ -134,7 +134,7 @@ public class ImportPlanBuilderTests
     [Fact]
     public void Pairs_a_mistyped_tracking_date_with_the_completed_row()
     {
-        // Tracking says Ann was observed 9/1; the scheduling tab has her completed observations on 8/31 and 9/15.
+        // Tracking says Ann was observed 9/1; the scheduling tab has her completed on 8/31 and 9/15.
         using var stream = TestWorkbook.Create(wb => wb.Worksheet("Tracking").Cell("E3").Value = new DateTime(2026, 9, 1));
         var plan = ImportPlanBuilder.Build(ObservationWorkbookParser.Parse(stream), Fall2026);
         var ann = plan.Tutors.Single(t => t.User == "atester");

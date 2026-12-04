@@ -2,10 +2,9 @@ using ClosedXML.Excel;
 
 namespace TutorObservations.DemoData;
 
-// Writes a fake ASC "Observation Tracking & Scheduling" workbook, laid out exactly the way
-// ObservationWorkbookParser reads the real one:
-//   Tracking            headers in row 1, the sheet's own example in row 2, PA list (First/Last/Initials) in I:K
-//   monthly tabs        title in row 1, headers in row 2, PA list to the right starting in M4
+// Fake ASC workbook laid out the way ObservationWorkbookParser reads the real one:
+//   Tracking       headers row 1, example row 2, PA list in I:K
+//   monthly tabs   title row 1, headers row 2, PA list from M4
 public static class DemoWorkbookGenerator
 {
     private const string DateFormat = "m/d/yyyy";
@@ -148,8 +147,8 @@ public static class DemoWorkbookGenerator
 
     private sealed record ScheduleTab(string Name, DateTime First, DateTime Last, List<DemoAttempt> Attempts);
 
-    // One tab per month, like the real workbook ("Oct 1 to Oct 31"). A semester that starts late in a
-    // month folds those days into the next tab ("Aug 24 to Sept 30"). Months after the last row are left out.
+    // One tab per month like the real workbook ("Oct 1 to Oct 31"). A late start folds into the next
+    // tab ("Aug 24 to Sept 30"); months after the last row are left out.
     private static List<ScheduleTab> ScheduleTabs(DemoRoster roster)
     {
         var start = roster.Options.SemesterStart.Date;

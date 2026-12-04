@@ -3,10 +3,8 @@ using Microsoft.AspNetCore.Identity;
 
 namespace TutorObservations.Web.Data.Audit;
 
-// Sign-in, sign-out, password and Users-page events for the audit log. These happen on the
-// Identity pages and endpoints, mostly before or after someone is signed in, so "who" is worked out
-// here from the account rather than from the current user. The IP address is kept for the account
-// events only (AuditLog decides that). Passwords, codes and links never reach this class.
+// Sign-in, sign-out, password and Users-page events for the audit log. These happen around sign-in,
+// so "who" comes from the account, not the current user. Passwords, codes and links never get here.
 public sealed class AccountAudit(AuditLog audit, UserManager<ApplicationUser> users)
 {
     // Pages that re-issue the sign-in cookie after a change (password, email, linked logins). The

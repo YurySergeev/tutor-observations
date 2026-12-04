@@ -16,17 +16,13 @@ public sealed class ImportPlan
     public IEnumerable<Observation> Observations => Tutors.SelectMany(t => t.Observations);
 }
 
-// Turns parsed workbook rows into linked entities. Pure logic, no database, so it is unit-testable.
-//
-// Rules:
-//  * The Tracking tab is the roster. Scheduling rows whose tutor is not on it are reported and skipped.
-//  * Every scheduling row becomes one Observation:
-//        Did Observ happen? = Yes -> Completed (CompletedDate = appointment date)
-//                             No  -> Canceled  (the sheet does not say whether it was a cancel or a no-show)
-//                           blank -> Scheduled (no outcome recorded yet)
-//  * Observ 1 / Observ 2 dates on the Tracking tab are the official record. A date with no matching
-//    completed scheduling row either marks that day's row as Completed or adds a Completed observation.
-//  * Completed observations are numbered 1, 2, 3, ... per tutor in date order (ObservationNumbering).
+// Turns parsed workbook rows into entities. No database, so it's unit-testable.
+//  * The Tracking tab is the roster; scheduling rows for anyone else are reported and skipped.
+//  * Each scheduling row becomes an Observation, by "Did Observ happen?":
+//      Yes -> Completed (on the appointment date), No -> Canceled, blank -> Scheduled
+//  * Observ 1 / Observ 2 on Tracking are the official dates. One with no completed row marks that
+//    day's row Completed or adds a Completed observation.
+//  * Completed observations are numbered per tutor in date order (ObservationNumbering).
 public static partial class ImportPlanBuilder
 {
     public static ImportPlan Build(ParsedWorkbook parsed, ImportOptions options)

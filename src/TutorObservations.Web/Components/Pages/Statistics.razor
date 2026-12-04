@@ -529,9 +529,8 @@ else
         }
     }
 
-    // Observer figures are for GA and Dept Head; the service returns none without this.
-    // After a change on the tutor grid: new numbers, without the "Loading" swap that would take the
-    // grid, and the message it just showed, off the page.
+    // After a grid change: new numbers without the "Loading" swap, which would take the grid and its
+    // message off the page.
     private Task RefreshAfterGridChangeAsync() => LoadAsync(keepPage: true);
 
     private async Task LoadAsync(bool keepPage = false)
@@ -543,6 +542,7 @@ else
             loaded = false;
         }
 
+        // Observer figures are for GA and Dept Head; the service returns none without this.
         var result = await StatisticsData.GetAsync(
             includeObservers: isAdmin,
             semesterId: selectedSemesterId);

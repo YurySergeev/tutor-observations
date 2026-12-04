@@ -2,9 +2,8 @@ namespace TutorObservations.Web.Data.Mail;
 
 public sealed record OutgoingEmail(string To, string Subject, string Html, string PlainText);
 
-// What happened to one send. RetryAfter is set when the service said "slow down" (HTTP 429):
-// not a failure, just try later. Permanent means retrying cannot help (a bad address, a sender
-// that is not linked to the resource).
+// Result of one send. RetryAfter means the service said slow down (429), not a failure.
+// Permanent means a retry can't help (bad address, unlinked sender).
 public sealed record MailSendResult(
     bool Succeeded,
     string? ProviderMessageId = null,

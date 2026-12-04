@@ -4,11 +4,9 @@ using TutorObservations.Web.Data.Tracking;
 
 namespace TutorObservations.DemoData;
 
-// A whole fake site, written straight into a database by DemoSiteWriter: the current semester up to
-// "today" and the finished one before it, with roster changes between them, PAs with sign-in accounts
-// and availability, a filled-in form for every completed observation (a few drafts, a few corrected
-// after they were submitted), and Navigate appointments that are open, claimed, released or cancelled.
-// Fake people only. The same options always give the same site.
+// A whole fake site for DemoSiteWriter: the current semester up to today and the one before, roster
+// changes, PA accounts and availability, forms (some drafts, some corrected), and open, claimed,
+// released and cancelled appointments. Same options, same site.
 
 public sealed record DemoSemester(string Name, DateTime Start, DateTime End);
 
@@ -21,9 +19,8 @@ public sealed record DemoSiteOptions(int Seed, DateTime Today, DateTime Semester
         ? new($"Spring {SemesterStart.Year}", new DateTime(SemesterStart.Year, 1, 20), new DateTime(SemesterStart.Year, 5, 9))
         : new($"Fall {SemesterStart.Year - 1}", new DateTime(SemesterStart.Year - 1, 8, 24), new DateTime(SemesterStart.Year - 1, 12, 12));
 
-    // The semester for a demo made on `today`: spring (1/20 to 5/9) or fall (8/24 to 12/12) when today is
-    // at least six weeks into it, so there is a history to show. Otherwise (early in a term, or between
-    // terms) a made-up one that began 14 weeks ago and ends in two, so any day gives a full, live demo.
+    // Spring (1/20-5/9) or fall (8/24-12/12) if today is six weeks in, so there's history.
+    // Otherwise a made-up term from 14 weeks ago to two weeks out.
     public static DemoSiteOptions ForToday(int seed, DateTime today)
     {
         today = today.Date;

@@ -8,14 +8,13 @@ namespace Microsoft.AspNetCore.Routing;
 
 internal static class IdentityComponentsEndpointRouteBuilderExtensions
 {
-    // These endpoints are required by the Identity Razor components defined in the /Components/Account/Pages directory of this project.
+    // Endpoints the Identity pages in Components/Account/Pages post to.
     public static IEndpointConventionBuilder MapAdditionalIdentityEndpoints(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
-        // The template's external-login, link-login and personal-data download endpoints are gone
-        // with their pages: there are no external sign-in providers, and accounts are managed by GAs
-        // and the Dept Head on the Users page.
+        // External-login, link-login and personal-data endpoints went with their pages: there are no
+        // external providers, and accounts are managed on the Users page.
         var accountGroup = endpoints.MapGroup("/Account");
 
         accountGroup.MapPost("/Logout", async (

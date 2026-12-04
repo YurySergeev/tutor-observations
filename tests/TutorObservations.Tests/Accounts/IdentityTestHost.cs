@@ -16,8 +16,8 @@ using TutorObservations.Web.Data.Mail;
 
 namespace TutorObservations.Tests.Accounts;
 
-// Identity, the audit log, the outbox and (from Task 7) UserAccountService wired as in Program.cs, over SQLite in
-// memory, with a fake clock, a fake mail transport and a GA signed in.
+// Identity, the audit log, the outbox and UserAccountService wired as in Program.cs, over in-memory
+// SQLite, with a fake clock, a fake mail transport and a GA signed in.
 internal sealed class IdentityTestHost : IDisposable
 {
     private readonly SqliteConnection connection = new("DataSource=:memory:");

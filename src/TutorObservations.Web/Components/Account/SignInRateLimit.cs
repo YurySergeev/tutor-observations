@@ -2,13 +2,10 @@ using System.Threading.RateLimiting;
 
 namespace TutorObservations.Web.Components.Account;
 
-// Limits how often one network address can post the sign-in forms. Lockout (5 tries, 15 minutes)
-// already stops guessing one account's password; this slows trying a common password on many
-// accounts, and keeping a known account (say the Dept Head's) locked out on purpose.
-//
-// The limit is per address, and a campus network can put many people behind one address, so it is
-// generous: SignIn:MaxPostsPerMinute, 20 by default. Hosted, the address is the browser's, from the
-// X-Forwarded-For header that UseForwardedHeaders reads (see Program.cs).
+// Per-address limit on posting the sign-in forms. Lockout stops guessing one account; this slows
+// trying one password on many accounts, or keeping someone locked out on purpose.
+// Generous because a campus network shares addresses (SignIn:MaxPostsPerMinute, default 20).
+// Hosted, the address comes from X-Forwarded-For (see Program.cs).
 public static class SignInRateLimit
 {
     public const int DefaultMaxPostsPerMinute = 20;

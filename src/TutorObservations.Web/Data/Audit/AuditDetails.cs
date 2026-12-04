@@ -4,9 +4,8 @@ using System.Text.Json.Serialization;
 
 namespace TutorObservations.Web.Data.Audit;
 
-// Turns the small object a caller passes as details into JSON, leaving out anything that must
-// never be stored: secrets of any kind, and the written feedback of an observation form (the
-// same rule as the CSV export). Checked at every level, so a nested object cannot slip one in.
+// Turns audit details into JSON, dropping secrets and written feedback (same rule as the CSV export)
+// at every level, so nothing slips in through a nested object.
 public static class AuditDetails
 {
     private static readonly JsonSerializerOptions Options = new()
