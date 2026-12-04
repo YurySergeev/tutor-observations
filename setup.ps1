@@ -1,10 +1,14 @@
 # Local setup in one go (Windows): the database, your settings, and a full set of fake demo data.
 #   powershell -ExecutionPolicy Bypass -File .\setup.ps1            first time
 #   powershell -ExecutionPolicy Bypass -File .\setup.ps1 -Reset     throw the data away and load a fresh demo
+#   powershell -ExecutionPolicy Bypass -File .\setup.ps1 -ResetPasswords
+#                                                    every account back to LocalDemo#2026 (also reloads the demo)
 # Safe to run again: settings you already have are kept, and without -Reset it never deletes anything.
 # Then: dotnet run --project src/TutorObservations.Web   and open http://localhost:5128
 param(
     [switch]$Reset,
+    # Saves -Password over the one you have, and reloads the demo so its PA accounts get it too.
+    [switch]$ResetPasswords,
     # Used only when the settings aren't there yet.
     [string]$Database = 'TutorObservations',
     [string]$Password = 'LocalDemo#2026'
@@ -41,7 +45,7 @@ if (-not ($secrets | Where-Object { $_ -like 'ConnectionStrings:DefaultConnectio
     dotnet user-secrets set 'ConnectionStrings:DefaultConnection' "Server=127.0.0.1,1433;Database=$Database;User Id=sa;Password=$sa;TrustServerCertificate=True;MultipleActiveResultSets=true" --project $web | Out-Null
     Write-Host "Connection string saved (database $Database)."
 } else { Write-Host 'Connection string: already set, kept.' }
-if (-not ($secrets | Where-Object { $_ -like 'DevAccounts:Password = *' })) {
+if ($ResetPasswords -or -not ($secrets | Where-Object { $_ -like 'DevAccounts:Password = *' })) {
     dotnet user-secrets set 'DevAccounts:Password' $Password --project $web | Out-Null
     $passwordWasSet = $true
     Write-Host 'Account password saved.'
@@ -49,7 +53,7 @@ if (-not ($secrets | Where-Object { $_ -like 'DevAccounts:Password = *' })) {
 
 Step 'Loading the demo data (fake people only)'
 $siteArgs = @('site', '--local', '--appointments-out', 'demo-data/demo-site-appointments.csv')
-if ($Reset) { $siteArgs += '--replace' }
+if ($Reset -or $ResetPasswords) { $siteArgs += '--replace' }
 dotnet run --project tools/TutorObservations.DemoData -- @siteArgs
 if ($LASTEXITCODE -ne 0) {
     Stop-Setup "The demo data was not loaded. If the database already has data, run this again with -Reset to replace it."
@@ -62,3 +66,6 @@ Write-Host 'Sign in as ga@example.com (GA), depthead@example.com (Dept Head), pa
 Write-Host 'or any PA on the Users page (<username>@demo.example.com).'
 if ($passwordWasSet) { Write-Host "Password for every account: $Password (local only)" }
 else { Write-Host 'Password for every account: your DevAccounts:Password (dotnet user-secrets list --project src/TutorObservations.Web)' }
+Write-Host ''
+Write-Host "To put every account back to $Password (this also reloads the demo data; restart the app after):"
+Write-Host '  powershell -ExecutionPolicy Bypass -File .\setup.ps1 -ResetPasswords'

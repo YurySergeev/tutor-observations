@@ -2,18 +2,23 @@
 # Local setup in one go (macOS, Linux): the database, your settings, and a full set of fake demo data.
 #   bash setup.sh            first time
 #   bash setup.sh --reset    throw the data away and load a fresh demo
+#   bash setup.sh --reset-passwords
+#                            every account back to LocalDemo#2026 (also reloads the demo)
 # Safe to run again: settings you already have are kept, and without --reset it never deletes anything.
 # Then: dotnet run --project src/TutorObservations.Web   and open http://localhost:5128
 set -euo pipefail
 cd "$(dirname "$0")"
 
 RESET=""
+RESET_PASSWORDS=""
 DATABASE="TutorObservations"      # used only when the settings aren't there yet
 PASSWORD="LocalDemo#2026"
 for arg in "$@"; do
   case "$arg" in
     --reset) RESET="--replace" ;;
-    *) echo "Unknown option: $arg (only --reset)"; exit 2 ;;
+    # Saves the password over the one you have, and reloads the demo so its PA accounts get it too.
+    --reset-passwords) RESET_PASSWORDS="yes"; RESET="--replace" ;;
+    *) echo "Unknown option: $arg (only --reset or --reset-passwords)"; exit 2 ;;
   esac
 done
 WEB="src/TutorObservations.Web"
@@ -44,7 +49,7 @@ if ! grep -q '^ConnectionStrings:DefaultConnection = ' <<<"$SECRETS"; then
 else
   echo "Connection string: already set, kept."
 fi
-if ! grep -q '^DevAccounts:Password = ' <<<"$SECRETS"; then
+if [ -n "$RESET_PASSWORDS" ] || ! grep -q '^DevAccounts:Password = ' <<<"$SECRETS"; then
   dotnet user-secrets set "DevAccounts:Password" "$PASSWORD" --project "$WEB" >/dev/null
   PASSWORD_SET="yes"
   echo "Account password saved."
@@ -66,3 +71,6 @@ if [ -n "$PASSWORD_SET" ]; then
 else
   echo "Password for every account: your DevAccounts:Password (dotnet user-secrets list --project src/TutorObservations.Web)"
 fi
+echo
+echo "To put every account back to $PASSWORD (this also reloads the demo data; restart the app after):"
+echo "  bash setup.sh --reset-passwords"

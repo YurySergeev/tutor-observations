@@ -117,6 +117,10 @@ again with `-Reset` (Windows) or `--reset` (macOS/Linux) for fresh data; without
 deletes anything and stops if the database already has data. Email is off locally: links that would be
 emailed are written to the app's console.
 
+If a password was already saved on your machine, the script keeps it, and every account uses that one.
+To put every account back to `LocalDemo#2026`, run it with `-ResetPasswords` (Windows) or
+`--reset-passwords` (macOS/Linux), then restart the app. This reloads the demo data too.
+
 ### Step by step
 
 The same as the script, by hand:
